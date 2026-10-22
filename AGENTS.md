@@ -194,8 +194,9 @@ on pull requests. `.releaserc.json` maps commit types to releases.
 
 <body: why, and anything non-obvious about how; wrapped at 100>
 
-BREAKING CHANGE: <what breaks and how to migrate>
 Refs: #123
+Co-Authored-By: Name <email>
+BREAKING-CHANGE: <what breaks and how to migrate>
 ```
 
 | Type | Use for | Release |
@@ -214,9 +215,19 @@ Refs: #123
   `REST endpoint…`), no full stop. Describe the effect for a changelog reader, not the
   implementation.
 - **Breaking changes:** use `!` for any incompatible change to the API, configuration keys, the
-  journal format or the Hazelcast data format, and write `BREAKING CHANGE: ` exactly like that
-  (upper case, colon, space). Any other spelling is silently ignored by semantic-release, and the
-  hook rejects it.
+  journal format or the Hazelcast data format, and describe it in a breaking-change footer. Spell
+  it `BREAKING-CHANGE: ` or `BREAKING CHANGE: ` (upper case, colon, space); anything else is
+  silently ignored by semantic-release, and the hook rejects it.
+- **The breaking-change footer goes last.** semantic-release takes everything from the footer to
+  the end of the message as the release note, so any line after it (`Co-Authored-By`, `Refs`)
+  ends up in the published notes. When the message has trailers, write the hyphenated
+  `BREAKING-CHANGE:` as the **last line of the trailer block**, directly after them with no blank
+  line (indent continuation lines). The spaced `BREAKING CHANGE:` isn't a valid Git trailer, so
+  putting it there would break the trailer block, and GitHub would drop the co-author credit.
+  Tested with semantic-release 25.0.9: v1.0.0's notes picked up a `Co-Authored-By` line this way.
+- **Write `#N` only for a real reference.** Any `#4` in a message becomes "closes #4" in the
+  release notes, and the release bot comments on that issue or PR. To mention a pull request in
+  passing, write "PR 4".
 - Keep each commit to one logical change.
 
 ## Branching and merging
@@ -233,7 +244,9 @@ Refs: #123
 - **`develop` → `main`: squash.** The **PR title becomes the one commit semantic-release reads**.
   It must be a valid Conventional Commit carrying the **highest** bump in the branch (`feat` if
   any feature, `!` if anything is breaking). The body keeps the commit messages, so
-  `BREAKING CHANGE:` footers still count.
+  breaking-change footers still count. Set the squash body to the messages of the commits that
+  are **new** in this release. GitHub also lists commits already released by an earlier squash,
+  and their footers and `#N` references would land in the notes a second time.
 - **Back-merge `main` into `develop` after every squash** (PR, merge commit,
   `chore: back-merge main into develop`). Otherwise the next release PR replays old work and
   conflicts.
