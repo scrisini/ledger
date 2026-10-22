@@ -1,0 +1,38 @@
+micronaut:
+  application:
+    name: offchain-ledger
+  server:
+    port: 8080
+  metrics:
+    enabled: true
+    export:
+      prometheus:
+        enabled: true
+        step: PT1M
+        descriptions: true
+
+endpoints:
+  metrics:
+    enabled: true
+    sensitive: false
+  prometheus:
+    enabled: true
+    sensitive: false
+  health:
+    enabled: true
+    sensitive: false
+
+ledger:
+  journal:
+    # Chronicle Queue directory (memory-mapped files, one per day)
+    path: ${LEDGER_JOURNAL_PATH:data/journal}
+  disruptor:
+    ring-size: 65536
+    # busy-spin | yielding | sleeping | blocking. Use busy-spin/yielding on dedicated cores for lowest latency.
+    wait-strategy: ${LEDGER_WAIT_STRATEGY:sleeping}
+  hazelcast:
+    cluster-name: offchain-ledger
+    port: 5701
+    # Comma-separated host[:port] list to form a cluster; empty runs a standalone member.
+    members: ${LEDGER_HAZELCAST_MEMBERS:}
+    backup-count: 1

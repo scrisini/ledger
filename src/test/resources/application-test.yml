@@ -1,0 +1,9 @@
+ledger:
+  journal:
+    path: build/test-journal/${random.uuid}
+  hazelcast:
+    cluster-name: ledger-test-${random.shortuuid}
+    port: 5801
+micronaut:
+  server:
+    port: -1
