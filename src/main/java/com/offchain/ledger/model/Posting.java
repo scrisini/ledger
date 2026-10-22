@@ -18,7 +18,12 @@ public record Posting(
         @NotNull Direction direction,
         @Positive long amount) implements Serializable {
 
+    /** The amount as debits minus credits: positive for a debit, negative for a credit. */
     public long signedAmount() {
         return direction.signed(amount);
+    }
+
+    public boolean postsTo(String account) {
+        return accountId.equals(account);
     }
 }

@@ -39,7 +39,7 @@ public record JournalEntry(List<Posting> legs) {
     public List<Currency> currenciesPostedTo(String accountId) {
         List<Currency> currencies = new ArrayList<>();
         for (Posting leg : legs) {
-            if (leg.accountId().equals(accountId)) {
+            if (leg.postsTo(accountId)) {
                 addIfAbsent(currencies, leg.currency());
             }
         }
@@ -58,7 +58,7 @@ public record JournalEntry(List<Posting> legs) {
     public long netChange(String accountId, Currency currency) {
         long net = 0L;
         for (Posting leg : legs) {
-            if (leg.accountId().equals(accountId) && leg.currency().equals(currency)) {
+            if (leg.postsTo(accountId) && leg.currency().equals(currency)) {
                 net = Math.addExact(net, leg.signedAmount());
             }
         }
