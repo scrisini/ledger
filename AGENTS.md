@@ -183,7 +183,9 @@ in the wrong direction; fix the design rather than the rule.
 ## Commits and releases (semantic-release)
 
 semantic-release picks the version and writes release notes from the commits on `main`, so every
-commit follows [Conventional Commits](https://www.conventionalcommits.org/). The rules are in
+commit follows [Conventional Commits](https://www.conventionalcommits.org/). The `release`
+workflow runs it on every push to `main`, after the tests pass, and publishes the tag and GitHub
+release. The rules are in
 `.commitlintrc.json`, enforced by `.githooks/commit-msg` locally and by the `commitlint` workflow
 on pull requests. `.releaserc.json` maps commit types to releases.
 
@@ -240,6 +242,13 @@ Refs: #123
   enforcement. Before any push or merge, check the target branch and the merge method yourself.
 
 ## Project notes
+
+- **semantic-release versions are pinned as a pair** in `.github/workflows/release.yml`. The
+  `conventional-changelog-conventionalcommits` major must match the `conventional-changelog-writer`
+  that semantic-release bundles (semantic-release 25 ships writer 8, so the preset is 9.x; preset
+  10.x fails in `generateNotes`). Before changing either, dry-run against the real repository:
+  `npx semantic-release --dry-run --no-ci` on a fresh clone of `main` with `GITHUB_TOKEN` set. It
+  computes the next version and the notes without tagging or publishing.
 
 - **Branch rules are not enforced.** The repository is private on a free GitHub plan, and GitHub
   only offers rulesets (and classic branch protection) on private repositories with Pro or Team,
