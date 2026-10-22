@@ -16,7 +16,6 @@ import io.micronaut.scheduling.annotation.ExecuteOn;
 import jakarta.validation.Valid;
 
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 @Controller("/api/v1")
@@ -48,8 +47,6 @@ public class JournalController {
     @Get("/trial-balance")
     @ExecuteOn(TaskExecutors.BLOCKING)
     public Views.TrialBalance trialBalance() {
-        Map<String, Long> net = state.trialBalance();
-        boolean balanced = net.values().stream().allMatch(v -> v == 0L);
-        return new Views.TrialBalance(balanced, net, state.accountCount(), state.lastAppliedSeq());
+        return Views.TrialBalance.of(state.trialBalance(), state.accountCount(), state.lastAppliedSeq());
     }
 }
