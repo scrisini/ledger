@@ -13,7 +13,6 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Error;
-import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,7 +24,6 @@ import java.util.Map;
  * <p>The body is built as a plain map rather than a zalando {@code ThrowableProblem}: serialising
  * that as a response body treats it as a Throwable and leaks the server's stack trace.
  */
-@Slf4j
 @Controller
 public class ApiExceptionHandler {
 
@@ -64,7 +62,7 @@ public class ApiExceptionHandler {
 
     @Error(global = true, exception = LedgerUnavailableException.class)
     public HttpResponse<Map<String, Object>> unavailable(HttpRequest<?> request, LedgerUnavailableException e) {
-        log.warn("{} {}: {}", request.getMethod(), request.getPath(), e.getMessage());
+        // already logged where it happened, as LEDGER-2003 or LEDGER-2004
         return respond(HttpStatus.SERVICE_UNAVAILABLE, problem(request, HttpStatus.SERVICE_UNAVAILABLE, e.getMessage()));
     }
 
@@ -76,6 +74,8 @@ public class ApiExceptionHandler {
         problem.put("status", status.getCode());
         problem.put("detail", detail);
         problem.put("instance", request.getPath());
+        // quoted by callers to support; finds every log line for this request
+        request.getAttribute(RequestIdFilter.ATTRIBUTE, String.class).ifPresent(id -> problem.put("requestId", id));
         return problem;
     }
 

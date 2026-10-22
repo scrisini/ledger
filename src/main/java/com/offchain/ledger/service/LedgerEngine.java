@@ -2,6 +2,7 @@ package com.offchain.ledger.service;
 
 import com.lmax.disruptor.BlockingWaitStrategy;
 import com.lmax.disruptor.BusySpinWaitStrategy;
+import com.lmax.disruptor.InsufficientCapacityException;
 import com.lmax.disruptor.RingBuffer;
 import com.lmax.disruptor.SleepingWaitStrategy;
 import com.lmax.disruptor.TimeoutException;
@@ -9,8 +10,9 @@ import com.lmax.disruptor.WaitStrategy;
 import com.lmax.disruptor.YieldingWaitStrategy;
 import com.lmax.disruptor.dsl.Disruptor;
 import com.lmax.disruptor.dsl.ProducerType;
-import com.lmax.disruptor.util.DaemonThreadFactory;
 import com.offchain.ledger.config.LedgerProperties;
+import com.offchain.ledger.logging.LogEvent;
+import com.offchain.ledger.logging.RequestIds;
 import com.offchain.ledger.metrics.LedgerMetrics;
 import com.offchain.ledger.metrics.Ticker;
 import com.offchain.ledger.model.CommandResult;
@@ -25,7 +27,9 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Entry point for all ledger mutations. Commands from any number of request threads are published
@@ -61,13 +65,14 @@ public class LedgerEngine {
     @PostConstruct
     void start() {
         processor.recover();
-        disruptor = new Disruptor<>(CommandSlot::new, settings.ringSize(), DaemonThreadFactory.INSTANCE,
+        disruptor = new Disruptor<>(CommandSlot::new, settings.ringSize(), namedThreads("ledger-processor", "ledger-reply"),
                 ProducerType.MULTI, waitStrategy(settings.waitStrategy()));
         disruptor.handleEventsWith(processor).then(replyHandler);
         ringBuffer = disruptor.start();
         metrics.gauge("ledger.ringbuffer.remaining", ringBuffer::remainingCapacity);
         metrics.gauge("ledger.journal.seq", processor::lastJournaledSeq);
-        log.info("Ledger engine started: ring size {}, wait strategy {}", settings.ringSize(), settings.waitStrategy());
+        LogEvent.ENGINE_STARTED.at(log)
+                .with("ring_size", settings.ringSize()).with("wait_strategy", settings.waitStrategy()).log();
     }
 
     /**
@@ -76,12 +81,20 @@ public class LedgerEngine {
      */
     public CompletableFuture<CommandResult> submit(LedgerCommand command) {
         CompletableFuture<CommandResult> reply = new CompletableFuture<>();
-        boolean published = ringBuffer.tryPublishEvent(
-                (slot, seq, cmd, future, publishedAt) -> slot.set(cmd, future, publishedAt),
-                command, reply, ticker.nanoTime());
-        if (!published) {
+        long sequence;
+        try {
+            sequence = ringBuffer.tryNext();
+        } catch (InsufficientCapacityException full) {
             metrics.backpressure();
+            LogEvent.RING_BUFFER_FULL.at(log)
+                    .with("command", command.getClass().getSimpleName()).with("ring_size", settings.ringSize()).log();
             reply.completeExceptionally(new LedgerUnavailableException("ledger ring buffer is full; retry later"));
+            return reply;
+        }
+        try {
+            ringBuffer.get(sequence).set(command, reply, ticker.nanoTime(), RequestIds.current());
+        } finally {
+            ringBuffer.publish(sequence);
         }
         return reply;
     }
@@ -93,6 +106,7 @@ public class LedgerEngine {
      * be applied later; resubmitting with the same txId is safe.
      */
     public CompletableFuture<CommandResult> execute(LedgerCommand command) {
+        String requestId = RequestIds.current();
         return submit(command)
                 .orTimeout(commandTimeout.toMillis(), TimeUnit.MILLISECONDS)
                 .handle((result, error) -> {
@@ -100,6 +114,12 @@ public class LedgerEngine {
                         Throwable cause = error instanceof CompletionException ? error.getCause() : error;
                         if (cause instanceof java.util.concurrent.TimeoutException) {
                             metrics.timeout();
+                            try (RequestIds.Scope ignored = RequestIds.bind(requestId)) {
+                                LogEvent.COMMAND_TIMED_OUT.at(log)
+                                        .with("command", command.getClass().getSimpleName())
+                                        .with("timeout_ms", commandTimeout.toMillis())
+                                        .log();
+                            }
                             throw new LedgerUnavailableException("command not completed within " + commandTimeout, cause);
                         }
                         throw cause instanceof RuntimeException re ? re : new CompletionException(cause);
@@ -119,9 +139,20 @@ public class LedgerEngine {
         try {
             disruptor.shutdown(10, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
-            log.warn("Ledger engine did not drain within 10s; halting");
+            LogEvent.SHUTDOWN_DRAIN_TIMEOUT.at(log).with("drain_timeout_s", 10).log();
             disruptor.halt();
         }
+    }
+
+    /** Names the Disruptor's handler threads in the order it starts them, so logs show which stage wrote a line. */
+    private static ThreadFactory namedThreads(String... names) {
+        AtomicInteger next = new AtomicInteger();
+        return task -> {
+            int index = next.getAndIncrement();
+            Thread thread = new Thread(task, index < names.length ? names[index] : "ledger-" + index);
+            thread.setDaemon(true);
+            return thread;
+        };
     }
 
     private static WaitStrategy waitStrategy(LedgerProperties.WaitStrategy strategy) {

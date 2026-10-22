@@ -128,12 +128,14 @@ a one-time `sun.misc.Unsafe` warning (from jffi, used by Chronicle) unless you p
 | Ring buffer full, or not completed within `ledger.command-timeout` | `503` (retrying with the same `txId` is safe) |
 
 Errors are returned as RFC 9457 problem details (`application/problem+json`). Rejections also
-carry the `reference` and the `seq` of the journaled `CommandRejected` event:
+carry the `reference` and the `seq` of the journaled `CommandRejected` event. Every response has
+an `X-Request-Id` header (the caller's, if it sent a safe one, otherwise generated), and error
+bodies repeat it as `requestId`, so a caller can quote it to support:
 
 ```json
 {"type": "about:blank", "title": "Conflict", "status": 409,
  "detail": "insufficient USD balance on alice", "instance": "/api/v1/transfers",
- "reference": "tx-42", "seq": 17}
+ "requestId": "3f9c2e1a-…", "reference": "tx-42", "seq": 17}
 ```
 
 ```bash
@@ -174,6 +176,8 @@ app with a message naming the setting.
 | `ledger.outbound-proxy.host` | `LEDGER_PROXY_HOST` | blank (connect directly) |
 | `ledger.outbound-proxy.port` | `LEDGER_PROXY_PORT` | `8888` |
 | `micronaut.server.port` | `SERVER_PORT` | `8080` |
+| log format | `LEDGER_LOG_FORMAT` | `text`; `json` for ECS JSON in production (see [Logging and support](#logging-and-support)) |
+| log environment label | `LEDGER_ENVIRONMENT` | `local`; written as `service.environment` in JSON logs |
 
 ### Outbound proxy
 
@@ -186,6 +190,33 @@ directly. Destinations the proxy must allow:
 | Destination | Port |
 |---|---|
 | none | — |
+
+## Logging and support
+
+Logs are built for production support and log processors (ELK, Splunk, New Relic):
+
+- **Every operational event has a stable code**, such as `LEDGER-3001`, with an SOP in
+  [`docs/runbook.md`](docs/runbook.md). The runbook also shows how to find lines in Kibana, Splunk
+  and New Relic.
+- **JSON in production** (`LEDGER_LOG_FORMAT=json`): one Elastic Common Schema object per line.
+  Coded lines carry `event.code`, `event.reference` (the SOP link) and `ledger.*` details. Request
+  lines carry `http.request.id`; errors carry `error.type`, `error.message` and `error.stack_trace`.
+- **One id per request:** `X-Request-Id` follows a command from the caller's error response,
+  through the ledger's own threads, to every log line it caused.
+
+```json
+{"@timestamp":"2026-10-22T11:11:49.965Z","log.level":"INFO",
+ "message":"[LEDGER-2001] Command rejected by a ledger rule; journaled as CommandRejected and nothing was posted",
+ "service.name":"offchain-ledger","service.environment":"staging","process.thread.name":"ledger-processor",
+ "http.request.id":"ticket-4711","event.code":"LEDGER-2001","event.reference":"docs/runbook.md#ledger-2001",
+ "ledger.reference":"pay-1","ledger.seq":3,"ledger.rejection":"CONFLICT","ledger.reason":"insufficient USD balance on alice"}
+```
+
+| Code range | Area |
+|---|---|
+| `LEDGER-1xxx` | Lifecycle: journal, Hazelcast, recovery, startup and shutdown |
+| `LEDGER-2xxx` | Commands: rejections, duplicates, capacity, timeouts |
+| `LEDGER-3xxx` | Journal and state: apply failures, repair, replays, unexpected failures |
 
 ## Metrics
 
@@ -410,6 +441,7 @@ com.offchain.ledger
 ├── persistence/  where the data lives
 ├── web/          how the outside world talks to us
 ├── metrics/      how we measure it
+├── logging/      how we report it to support
 ├── config/       how it's all assembled
 └── client/       (future) how we call other systems
 ```
@@ -421,6 +453,7 @@ com.offchain.ledger
 | `persistence` | Storage: the Chronicle journal and its codec, Hazelcast state, and their health checks. | Isolates *how* data is stored. Replacing Hazelcast with another store would touch this package, not the business rules. |
 | `web` | REST controllers, request and response shapes, error translation. | HTTP is a delivery detail. Controllers stay thin: validate input, call a service, shape the response. |
 | `metrics` | Measurement: `Ticker` (durations), `LatencyTimer` (one-line timed calls), `LedgerMetrics` (every meter). | Every layer measures itself, so this sits at the bottom with `model` and depends on nothing else in the project. It lived in `service` at first, and that created two package cycles (see below). |
+| `logging` | Support-facing logs: the `LogEvent` catalogue (stable codes with SOPs), `EventLog`, request ids and the ECS JSON encoder. | Like `metrics`, every layer reports through it, so it depends on nothing else in the project. Codes are a contract with support staff and alert rules, so they live in one place. |
 | `config` | Settings (`LedgerProperties`) and the beans for infrastructure (`ChronicleQueue`, `HazelcastInstance`, `Clock`, `Ticker`). | Assembly is kept apart from logic, so logic never constructs its own infrastructure and tests can replace any of it. |
 | `client` | Not present yet. Calls to external systems go here, and each must use the outbound proxy. | One place to audit every network call that leaves the system. |
 
@@ -435,14 +468,17 @@ flowchart TD
     service --> persistence
     service --> model
     service --> metrics
+    service --> logging
+    web --> logging
     config --> persistence
     config --> metrics
+    config --> logging
     persistence --> model
     persistence --> metrics
 ```
 
-Every arrow points down: `model` and `metrics` depend on nothing else in the project, and
-nothing depends on `web`.
+Every arrow points down: `model`, `metrics` and `logging` depend on nothing else in the project,
+and nothing depends on `web`.
 
 **A lesson from this codebase: how two cycles were removed.** At first, `Ticker`, `LatencyTimer`
 and `LedgerMetrics` lived in `service`. That created two cycles:
@@ -593,7 +629,7 @@ BREAKING-CHANGE: <what breaks and how to migrate>
 | `docs`, `test`, `build`, `ci`, `chore`, `style` | none |
 | `!` or a `BREAKING CHANGE:` footer | **major** |
 
-Scopes: `api`, `engine`, `journal`, `state`, `model`, `config`, `metrics`, `deps`. The subject is
+Scopes: `api`, `engine`, `journal`, `state`, `model`, `config`, `metrics`, `logging`, `deps`. The subject is
 imperative, starts with a lower-case letter, and has no full stop. Spell the breaking-change footer
 `BREAKING-CHANGE:` or `BREAKING CHANGE:`, or semantic-release ignores it, and make it the **last**
 line of the message: everything after it lands in the release notes. With trailers, use the
