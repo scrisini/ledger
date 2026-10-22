@@ -10,14 +10,15 @@ public final class CommandSlot {
 
     LedgerCommand command;
     CompletableFuture<CommandResult> reply;
-    long publishedNanos;
+    /** {@link Ticker} reading when the command was published, for end-to-end latency. */
+    long publishedAtNanos;
     CommandResult result;
     Throwable error;
 
-    void set(LedgerCommand command, CompletableFuture<CommandResult> reply, long publishedNanos) {
+    void set(LedgerCommand command, CompletableFuture<CommandResult> reply, long publishedAtNanos) {
         this.command = command;
         this.reply = reply;
-        this.publishedNanos = publishedNanos;
+        this.publishedAtNanos = publishedAtNanos;
         this.result = null;
         this.error = null;
     }
