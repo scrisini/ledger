@@ -577,7 +577,8 @@ if the tests fail, or if no commit since the last tag calls for a release.
 
 <body: why, wrapped at 100>
 
-BREAKING CHANGE: <what breaks and how to migrate>
+Co-Authored-By: Name <email>
+BREAKING-CHANGE: <what breaks and how to migrate>
 ```
 
 | Type | Release |
@@ -588,8 +589,11 @@ BREAKING CHANGE: <what breaks and how to migrate>
 | `!` or a `BREAKING CHANGE:` footer | **major** |
 
 Scopes: `api`, `engine`, `journal`, `state`, `model`, `config`, `metrics`, `deps`. The subject is
-imperative, starts with a lower-case letter, and has no full stop. Write `BREAKING CHANGE:` exactly
-like that, or semantic-release ignores it. `.githooks/commit-msg` (installed with
+imperative, starts with a lower-case letter, and has no full stop. Spell the breaking-change footer
+`BREAKING-CHANGE:` or `BREAKING CHANGE:`, or semantic-release ignores it, and make it the **last**
+line of the message: everything after it lands in the release notes. With trailers, use the
+hyphenated form as the last trailer, so GitHub still sees the trailers. Write `#N` only for a real
+reference; any `#4` becomes "closes #4" in the notes. `.githooks/commit-msg` (installed with
 `scripts/dev.sh hooks`) rejects non-compliant messages before they're committed, and the
 `commitlint` workflow checks every pull request's commits and title.
 
