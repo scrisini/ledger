@@ -1,6 +1,7 @@
 package com.offchain.ledger;
 
 import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Currency;
 import com.offchain.ledger.web.Requests;
 import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpRequest;
@@ -36,11 +37,11 @@ class LedgerApiTest {
         open(http, "api-wallet", AccountType.LIABILITY, false);
 
         HttpResponse<Map> created = http.exchange(HttpRequest.POST("/api/v1/transfers",
-                new Requests.Transfer("api-tx-1", "api-cash", "api-wallet", "USDC", 2_500, "deposit")), Map.class);
+                new Requests.Transfer("api-tx-1", "api-cash", "api-wallet", Currency.of("USDC"), 2_500, "deposit")), Map.class);
         assertThat(created.code()).isEqualTo(HttpStatus.CREATED.getCode());
 
         HttpResponse<Map> duplicate = http.exchange(HttpRequest.POST("/api/v1/transfers",
-                new Requests.Transfer("api-tx-1", "api-cash", "api-wallet", "USDC", 2_500, "deposit")), Map.class);
+                new Requests.Transfer("api-tx-1", "api-cash", "api-wallet", Currency.of("USDC"), 2_500, "deposit")), Map.class);
         assertThat(duplicate.code()).isEqualTo(HttpStatus.OK.getCode());
         assertThat(duplicate.body()).containsEntry("status", "DUPLICATE");
 
@@ -61,7 +62,7 @@ class LedgerApiTest {
         open(http, "conflict-wallet", AccountType.LIABILITY, false);
 
         HttpClientResponseException e = post(http, "/api/v1/transfers",
-                new Requests.Transfer("conflict-tx", "conflict-wallet", "conflict-cash", "USD", 1, null));
+                new Requests.Transfer("conflict-tx", "conflict-wallet", "conflict-cash", Currency.of("USD"), 1, null));
 
         assertProblem(e, HttpStatus.CONFLICT, "insufficient USD balance on conflict-wallet");
         assertThat(problem(e)).containsEntry("reference", "conflict-tx").containsKey("seq");
@@ -106,6 +107,25 @@ class LedgerApiTest {
         assertThat(e.code()).isEqualTo(HttpStatus.BAD_REQUEST.getCode());
         assertThat(e.getResponse().getContentType()).contains(MediaType.APPLICATION_JSON_PROBLEM_TYPE);
         assertThat(problem(e)).containsEntry("status", 400).doesNotContainKeys("stackTrace", "cause");
+    }
+
+    @Test
+    void invalidCurrencyCodeIsABadRequestProblem() {
+        HttpClientResponseException e = post(client.toBlocking(), "/api/v1/transfers",
+                Map.of("txId", "bad-ccy", "debitAccount", "a", "creditAccount", "b", "currency", "usd", "amount", 5));
+
+        assertThat(e.code()).isEqualTo(HttpStatus.BAD_REQUEST.getCode());
+        assertThat(e.getResponse().getContentType()).contains(MediaType.APPLICATION_JSON_PROBLEM_TYPE);
+        assertProblem(e, HttpStatus.BAD_REQUEST,
+                "invalid currency code 'usd': expected 2 to 12 upper-case letters or digits, such as USD or USDC");
+    }
+
+    @Test
+    void unreadableBodyIsABadRequestProblemWithoutInternals() {
+        HttpClientResponseException e = post(client.toBlocking(), "/api/v1/transfers",
+                Map.of("txId", "bad-amount", "debitAccount", "a", "creditAccount", "b", "currency", "USD", "amount", "lots"));
+
+        assertProblem(e, HttpStatus.BAD_REQUEST, "the request could not be read: check the field names and value types");
     }
 
     @Test

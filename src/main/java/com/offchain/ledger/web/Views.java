@@ -2,6 +2,7 @@ package com.offchain.ledger.web;
 
 import com.offchain.ledger.model.Account;
 import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Currency;
 import com.offchain.ledger.model.Posting;
 import com.offchain.ledger.model.LedgerEvent;
 import io.micronaut.serde.annotation.Serdeable;
@@ -20,12 +21,23 @@ public final class Views {
     public record AccountView(String accountId, AccountType type, boolean allowNegative,
                               Map<String, Long> balances, long lastAppliedSeq) {
         static AccountView of(Account a) {
-            return new AccountView(a.accountId(), a.type(), a.allowNegative(), new TreeMap<>(a.naturalBalances()), a.lastAppliedSeq());
+            return new AccountView(a.accountId(), a.type(), a.allowNegative(), byCode(a.naturalBalances()), a.lastAppliedSeq());
         }
     }
 
     @Serdeable
     public record TrialBalance(boolean balanced, Map<String, Long> netByCurrency, int accounts, long lastAppliedSeq) {
+        static TrialBalance of(Map<Currency, Long> netByCurrency, int accounts, long lastAppliedSeq) {
+            boolean balanced = netByCurrency.values().stream().allMatch(net -> net == 0L);
+            return new TrialBalance(balanced, byCode(netByCurrency), accounts, lastAppliedSeq);
+        }
+    }
+
+    /** JSON object keys are strings, so maps keyed by currency are shown by code. */
+    private static Map<String, Long> byCode(Map<Currency, Long> byCurrency) {
+        Map<String, Long> byCode = new TreeMap<>();
+        byCurrency.forEach((currency, amount) -> byCode.put(currency.code(), amount));
+        return byCode;
     }
 
     @Serdeable

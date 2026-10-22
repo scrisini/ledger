@@ -8,13 +8,13 @@ import jakarta.validation.constraints.Positive;
 import java.io.Serializable;
 
 /**
- * One leg of a journal entry. Amounts are in currency minor units (e.g. cents) to avoid
- * floating point error; currency is an ISO-4217 or token code such as USD, EUR, BTC, USDC.
+ * One leg of a journal entry: a debit or credit of {@code amount} minor units (e.g. cents) of
+ * {@code currency} to one account. Whole units avoid floating-point error.
  */
 @Serdeable
 public record Posting(
         @NotBlank String accountId,
-        @NotBlank String currency,
+        @NotNull Currency currency,
         @NotNull Direction direction,
         @Positive long amount) implements Serializable {
 

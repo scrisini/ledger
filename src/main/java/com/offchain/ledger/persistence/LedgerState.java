@@ -3,9 +3,10 @@ package com.offchain.ledger.persistence;
 import com.hazelcast.core.HazelcastInstance;
 import com.hazelcast.map.IMap;
 import com.offchain.ledger.model.Account;
+import com.offchain.ledger.model.Currency;
 import com.offchain.ledger.model.LedgerEvent;
 import com.offchain.ledger.model.Posting;
-import com.offchain.ledger.model.Postings;
+import com.offchain.ledger.model.JournalEntry;
 import com.offchain.ledger.metrics.LedgerMetrics;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -60,7 +61,7 @@ public class LedgerState {
     }
 
     /** Sum of signed balances across all accounts per currency. Each must be zero under double entry. */
-    public Map<String, Long> trialBalance() {
+    public Map<Currency, Long> trialBalance() {
         return metrics.stateRead().time(this::sumBalancesByCurrency);
     }
 
@@ -111,11 +112,7 @@ public class LedgerState {
     private boolean postJournal(LedgerEvent.JournalPosted e) {
         boolean changed = false;
         List<Posting> postings = e.postings();
-        for (int i = 0, n = postings.size(); i < n; i++) {
-            String accountId = postings.get(i).accountId();
-            if (Postings.seenAccountBefore(postings, i, accountId)) {
-                continue;
-            }
+        for (String accountId : new JournalEntry(postings).accounts()) {
             Account account = accounts.get(accountId);
             if (account == null) {
                 throw new IllegalStateException("Event " + e.seq() + " references unknown account " + accountId);
@@ -136,8 +133,8 @@ public class LedgerState {
         }
     }
 
-    private Map<String, Long> sumBalancesByCurrency() {
-        Map<String, Long> totals = new TreeMap<>();
+    private Map<Currency, Long> sumBalancesByCurrency() {
+        Map<Currency, Long> totals = new TreeMap<>();
         for (Account account : accounts.values()) {
             for (int i = 0; i < account.currencyCount(); i++) {
                 totals.merge(account.currencyAt(i), account.signedBalanceAt(i), Math::addExact);

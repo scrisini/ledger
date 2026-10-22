@@ -1,10 +1,12 @@
 package com.offchain.ledger.web;
 
 import com.offchain.ledger.model.CommandResult;
+import com.offchain.ledger.model.InvalidCurrencyException;
 import com.offchain.ledger.model.Rejection;
 import com.offchain.ledger.service.AccountNotFoundException;
 import com.offchain.ledger.service.CommandRejectedException;
 import com.offchain.ledger.service.LedgerUnavailableException;
+import io.micronaut.core.convert.exceptions.ConversionErrorException;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -41,6 +43,23 @@ public class ApiExceptionHandler {
     @Error(global = true, exception = AccountNotFoundException.class)
     public HttpResponse<Map<String, Object>> notFound(HttpRequest<?> request, AccountNotFoundException e) {
         return respond(HttpStatus.NOT_FOUND, problem(request, HttpStatus.NOT_FOUND, e.getMessage()));
+    }
+
+    /**
+     * 400 when the request body can't be turned into the expected types. If the cause is an invalid
+     * domain value (a bad currency code), its message says exactly what's wrong. Otherwise the
+     * detail stays generic, because deserializer messages expose internal class names.
+     */
+    @Error(global = true, exception = ConversionErrorException.class)
+    public HttpResponse<Map<String, Object>> unreadable(HttpRequest<?> request, ConversionErrorException e) {
+        String detail = "the request could not be read: check the field names and value types";
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof InvalidCurrencyException invalid) {
+                detail = invalid.getMessage();
+                break;
+            }
+        }
+        return respond(HttpStatus.BAD_REQUEST, problem(request, HttpStatus.BAD_REQUEST, detail));
     }
 
     @Error(global = true, exception = LedgerUnavailableException.class)
