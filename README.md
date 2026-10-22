@@ -307,7 +307,7 @@ the event log) read directly. The two sides never block each other.
   `BigDecimal` is exact but allocates on every operation.
 - *Decision:* amounts are `long` minor units (cents, satoshis). Every add is `Math.addExact`, so
   an overflow is rejected instead of silently wrapping to a wrong number.
-- *Where:* `model/Account`, `model/Postings`, `model/AccountType.toNatural`.
+- *Where:* `model/Account`, `model/JournalEntry`, `model/AccountType.toNatural`.
 
 **8. Immutable models: records, sealed interfaces, exhaustive `switch`**
 - *Decision:* commands, events and results are Java `record`s (immutable, value equality) grouped
@@ -362,6 +362,23 @@ the event log) read directly. The two sides never block each other.
 - *Rule:* never change an existing layout; add a new version and keep reading old ones. Data
   outlives code.
 
+**16. Speak the language of the domain**
+- *Problem:* code full of `String currency`, index loops and "seen before" checks is correct but
+  hides the business rules. An accountant reviewing it can't tell which rule is which.
+- *Decision:* name things the way accountants do, and give each concept its own type:
+  - `Currency` is a *value object*: it validates its code when created, so an invalid currency
+    can't exist anywhere in the ledger. In JSON, the journal and Hazelcast it's still a plain
+    `"USD"`.
+  - `JournalEntry` answers the questions asked of an entry: `currencies()`, `accounts()`,
+    `totalDebits(currency)`, `totalCredits(currency)` and `netChange(account, currency)`.
+  - `Account.wouldBeOverdrawnBy(currency, netChange)` states the overdraft rule where the
+    account's type and overdraft setting live.
+  - `LedgerProcessor.validate` reads as the rules of double-entry bookkeeping, in order:
+    `everyLegIsComplete`, `debitsEqualCreditsInEveryCurrency`, `noAccountIsOverdrawn`.
+- *Pattern:* *ubiquitous language* and *value objects*, from domain-driven design.
+- *Cost:* the readable version builds a few small lists and `Optional`s per command, where the
+  old one allocated nothing. That hasn't been measured (exercise 2).
+
 ### Patterns at a glance
 
 | Pattern | Where |
@@ -375,7 +392,7 @@ the event log) read directly. The two sides never block each other.
 | Execute-around / decorator | `LatencyTimer` |
 | Dependency inversion | `Ticker`, `Clock`, constructor injection everywhere |
 | Factory | `LedgerConfiguration`, `ClockConfig` (`@Bean` methods) |
-| Value object | `Posting`, `Account`, every `record` |
+| Value object | `Currency`, `Posting`, `JournalEntry`, `Account`, every `record` |
 | Exception translation | `ApiExceptionHandler` |
 | Architecture test (fitness function) | `ArchitectureTest` |
 
@@ -394,7 +411,7 @@ com.offchain.ledger
 
 | Package | Purpose | Why it is separate |
 |---|---|---|
-| `model` | The vocabulary: `Account`, `Posting`, `LedgerCommand`, `LedgerEvent`, `CommandResult`. Immutable values plus pure rules (`Postings`, `AccountType`). | It depends on **nothing** else in the project, so it's the easiest code to test and the safest to reuse. Business rules that need no I/O belong here. |
+| `model` | The vocabulary: `Account`, `Posting`, `LedgerCommand`, `LedgerEvent`, `CommandResult`. Immutable values plus pure rules (`Currency`, `JournalEntry`, `AccountType`). | It depends on **nothing** else in the project, so it's the easiest code to test and the safest to reuse. Business rules that need no I/O belong here. |
 | `service` | Behaviour: the Disruptor engine, the single-writer processor, domain exceptions. | This is where decisions are made. Keeping it free of HTTP means it could equally be driven by a message queue or a CLI. |
 | `persistence` | Storage: the Chronicle journal and its codec, Hazelcast state, and their health checks. | Isolates *how* data is stored. Replacing Hazelcast with another store would touch this package, not the business rules. |
 | `web` | REST controllers, request and response shapes, error translation. | HTTP is a delivery detail. Controllers stay thin: validate input, call a service, shape the response. |
@@ -475,11 +492,16 @@ What this means in this codebase (approximate sizes, from `javap -c`):
 |---|---|---|
 | `Ticker.elapsedSince` | ~9 B | Always inlinable |
 | `Direction.signed` | ~14 B | Always inlinable |
-| `Account.signedBalance` | ~24 B | Always inlinable |
-| `Postings.seenAccountBefore` | ~37 B | Inlined once hot |
+| `JournalEntry.totalDebits` | ~9 B | Always inlinable |
+| `LedgerProcessor.validate` | ~15 B | Always inlinable. It only chains the three rules below |
+| `Account.signedBalance` | ~27 B | Always inlinable |
+| `Account.wouldBeOverdrawnBy` | ~40 B | Inlined once hot |
 | `LatencyTimer.time` | ~44 B | Inlined once hot. Until then, the lambda can't be scalar-replaced, which fits the benchmark result where one fork allocated and the other didn't |
 | `LedgerProcessor.onEvent` | ~154 B | Inlined into the Disruptor loop once hot |
-| `LedgerProcessor.validate` | ~427 B | **Over 325: never inlined.** It's compiled on its own, and its callers pay a real call |
+| `LedgerProcessor.noAccountIsOverdrawn` | ~143 B | The largest of the three rules; inlined once hot |
+
+Before it was split into named rules, `validate` was one ~427 B method: **over 325, so it was
+never inlined**, and its callers always paid a real call. Now every piece is under the limit.
 
 So small methods are good for the JIT because they **fit under the inlining limits**, and
 inlining is what enables the other optimisations. They're also good for people: a 10-line method
@@ -511,11 +533,12 @@ How this project keeps coupling low:
   `LedgerEvent`s, not through each other's internals.
 - **Edges translate:** HTTP lives only in `web`; Chronicle bytes only in `persistence`.
 
-Where it was, and is, higher than ideal:
+Where it was higher than ideal, and how that was fixed:
 - **Was:** the package cycles described above, fixed by moving measurement into `metrics` and
   guarded by `ArchitectureTest`.
-- **Is:** `LedgerProcessor.validate` does several jobs in one method (field checks, the balancing
-  rule, overdraft checks). That's lower cohesion than its neighbours.
+- **Was:** `LedgerProcessor.validate` did several jobs in one method (field checks, the balancing
+  rule, overdraft checks). It's now one small method per rule, with the questions about an entry
+  on `JournalEntry` and the overdraft rule on `Account` (decision 16).
 
 ### Exercises
 
@@ -523,9 +546,10 @@ Where it was, and is, higher than ideal:
    `./gradlew test`. The cycle rule fails, but its message only says "cycle detected". Add an
    explicit rule to `ArchitectureTest` (`persistence` must not depend on `service`), and compare
    the two failure messages. Which would help a teammate more? Then remove the reference.
-2. **Split `validate`:** extract `checkFields`, `checkBalanced` and `checkFunds`. Confirm with
-   `javap -c` that each is under 325 bytes, and with `./gradlew jmh` (add a benchmark) whether it
-   changes anything measurable.
+2. **Measure readability's cost:** decision 16 made `validate` readable, at the price of a few
+   small allocations per command. Write a JMH benchmark in `src/jmh` that validates a 4-leg FX
+   entry against in-memory accounts, run it with `./gradlew jmh`, and read the time and
+   `gc.alloc.rate.norm` (bytes per operation). Is it worth optimising? Measure before you decide.
 3. **Add a snapshot:** store balances every N events, so recovery replays only the tail of the
    journal. Which decisions above does that touch?
 

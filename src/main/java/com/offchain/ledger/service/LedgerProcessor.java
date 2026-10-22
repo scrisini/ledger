@@ -4,10 +4,11 @@ import com.lmax.disruptor.EventHandler;
 import com.offchain.ledger.metrics.LedgerMetrics;
 import com.offchain.ledger.model.Account;
 import com.offchain.ledger.model.CommandResult;
+import com.offchain.ledger.model.Currency;
+import com.offchain.ledger.model.JournalEntry;
 import com.offchain.ledger.model.LedgerCommand;
 import com.offchain.ledger.model.LedgerEvent;
 import com.offchain.ledger.model.Posting;
-import com.offchain.ledger.model.Postings;
 import com.offchain.ledger.model.Rejection;
 import com.offchain.ledger.persistence.EventJournal;
 import com.offchain.ledger.persistence.LedgerState;
@@ -103,81 +104,97 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
             metrics.duplicate();
             return CommandResult.duplicate(posted.get(), c.txId());
         }
-        Failure failure = validate(c.postings());
-        if (failure != null) {
-            return reject(c.txId(), failure.rejection(), failure.reason());
+        Optional<Failure> failure = validate(c.postings());
+        if (failure.isPresent()) {
+            return reject(c.txId(), failure.get().rejection(), failure.get().reason());
         }
         String description = c.description() == null ? "" : c.description();
         CommandResult result = commit(new LedgerEvent.JournalPosted(nextSeq, clock.millis(), c.txId(), description, c.postings()), c.txId());
-        for (Posting p : c.postings()) {
-            metrics.posting(p.currency());
+        for (Posting leg : c.postings()) {
+            metrics.posting(leg.currency().code());
         }
         return result;
     }
 
+    // ---- double-entry rules
+
     /**
-     * Double-entry and balance checks using overflow-checked {@code long} arithmetic only.
-     * Returns why the entry is rejected, or null if it is valid.
+     * Checks a journal entry against the rules of double-entry bookkeeping, in order:
+     * <ol>
+     *   <li>it has at least two legs, and each names an account, a currency, a side and a
+     *       positive amount;</li>
+     *   <li>in every currency, total debits equal total credits;</li>
+     *   <li>every account it posts to exists, and none without an overdraft facility ends up below
+     *       zero on its normal side.</li>
+     * </ol>
+     * Returns the first rule the entry breaks, or empty if it may be posted.
      */
-    private Failure validate(List<Posting> postings) {
-        if (postings == null || postings.size() < 2) {
-            return Failure.invalid("a journal entry needs at least two postings");
-        }
-        int n = postings.size();
-        for (int i = 0; i < n; i++) {
-            Posting p = postings.get(i);
-            if (p == null || p.accountId() == null || p.direction() == null || p.currency() == null) {
-                return Failure.invalid("posting is missing accountId, currency or direction");
-            }
-            if (!Postings.isValidCurrency(p.currency())) {
-                return Failure.invalid("invalid currency code " + p.currency());
-            }
-            if (p.amount() <= 0) {
-                return Failure.invalid("posting amounts must be positive");
-            }
-        }
-        try {
-            for (int i = 0; i < n; i++) {
-                String currency = postings.get(i).currency();
-                if (Postings.seenCurrencyBefore(postings, i, currency)) {
-                    continue;
-                }
-                long net = Postings.net(postings, null, currency);
-                if (net != 0L) {
-                    return Failure.invalid("debits and credits do not balance for " + currency + " (net " + net + ")");
-                }
-            }
-            for (int i = 0; i < n; i++) {
-                String accountId = postings.get(i).accountId();
-                if (Postings.seenAccountBefore(postings, i, accountId)) {
-                    continue;
-                }
-                Optional<Account> loaded = state.account(accountId);
-                if (loaded.isEmpty()) {
-                    return Failure.invalid("unknown account " + accountId);
-                }
-                Account account = loaded.get();
-                for (int j = i; j < n; j++) {
-                    Posting leg = postings.get(j);
-                    if (!leg.accountId().equals(accountId) || Postings.seenLegBefore(postings, j, accountId, leg.currency())) {
-                        continue;
-                    }
-                    long after = Math.addExact(account.signedBalance(leg.currency()), Postings.net(postings, accountId, leg.currency()));
-                    if (!account.allowNegative() && account.type().toNatural(after) < 0L) {
-                        return new Failure(Rejection.CONFLICT, "insufficient " + leg.currency() + " balance on " + accountId);
-                    }
-                }
-            }
-        } catch (ArithmeticException e) {
-            return Failure.invalid("amount overflow");
-        }
-        return null;
+    private Optional<Failure> validate(List<Posting> legs) {
+        return everyLegIsComplete(legs)
+                .or(() -> checkBalances(new JournalEntry(legs)));
     }
 
-    private record Failure(Rejection rejection, String reason) {
-        static Failure invalid(String reason) {
-            return new Failure(Rejection.INVALID, reason);
+    private Optional<Failure> checkBalances(JournalEntry entry) {
+        try {
+            return debitsEqualCreditsInEveryCurrency(entry)
+                    .or(() -> noAccountIsOverdrawn(entry));
+        } catch (ArithmeticException e) {
+            return invalid("amount overflow");
         }
+    }
+
+    private static Optional<Failure> everyLegIsComplete(List<Posting> legs) {
+        if (legs == null || legs.size() < 2) {
+            return invalid("a journal entry needs at least two postings");
+        }
+        for (Posting leg : legs) {
+            if (leg == null || leg.accountId() == null || leg.currency() == null || leg.direction() == null) {
+                return invalid("posting is missing accountId, currency or direction");
+            }
+            if (leg.amount() <= 0) {
+                return invalid("posting amounts must be positive");
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<Failure> debitsEqualCreditsInEveryCurrency(JournalEntry entry) {
+        for (Currency currency : entry.currencies()) {
+            long debits = entry.totalDebits(currency);
+            long credits = entry.totalCredits(currency);
+            if (debits != credits) {
+                return invalid("debits and credits do not balance for " + currency + " (net " + (debits - credits) + ")");
+            }
+        }
+        return Optional.empty();
+    }
+
+    private Optional<Failure> noAccountIsOverdrawn(JournalEntry entry) {
+        for (String accountId : entry.accounts()) {
+            Optional<Account> account = state.account(accountId);
+            if (account.isEmpty()) {
+                return invalid("unknown account " + accountId);
+            }
+            for (Currency currency : entry.currenciesPostedTo(accountId)) {
+                long netChange = entry.netChange(accountId, currency);
+                if (account.get().wouldBeOverdrawnBy(currency, netChange)) {
+                    return conflict("insufficient " + currency + " balance on " + accountId);
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Why a command was rejected: a malformed command, or one that conflicts with current state. */
+    private record Failure(Rejection rejection, String reason) {
+    }
+
+    private static Optional<Failure> invalid(String reason) {
+        return Optional.of(new Failure(Rejection.INVALID, reason));
+    }
+
+    private static Optional<Failure> conflict(String reason) {
+        return Optional.of(new Failure(Rejection.CONFLICT, reason));
     }
 
     private CommandResult reject(String reference, Rejection rejection, String reason) {

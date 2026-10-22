@@ -11,7 +11,8 @@ import java.util.TreeMap;
  * Immutable account state held in Hazelcast.
  *
  * <p>Balances are primitive {@code long} minor units in parallel arrays sorted by currency code, so
- * lookups are a binary search and arithmetic never boxes. They are stored signed (debits minus
+ * lookups are a binary search and arithmetic never boxes. Codes are stored as plain strings, which
+ * keeps the Hazelcast format independent of {@link Currency}. Balances are stored signed (debits minus
  * credits) and all arithmetic is overflow-checked. {@code lastAppliedSeq} is the sequence of the
  * last journal event applied to this account and makes re-application of events idempotent.
  */
@@ -63,21 +64,37 @@ public final class Account implements Serializable {
         return currencies.length;
     }
 
-    public String currencyAt(int index) {
-        return currencies[index];
+    public Currency currencyAt(int index) {
+        return Currency.of(currencies[index]);
     }
 
     public long signedBalanceAt(int index) {
         return balances[index];
     }
 
-    public long signedBalance(String currency) {
-        int i = Arrays.binarySearch(currencies, currency);
+    /** Balance in {@code currency} as debits minus credits; 0 if the account has never held it. */
+    public long signedBalance(Currency currency) {
+        int i = Arrays.binarySearch(currencies, currency.code());
         return i >= 0 ? balances[i] : 0L;
     }
 
-    public long naturalBalance(String currency) {
+    /** Balance in {@code currency} on the account's normal side: positive is the usual state. */
+    public long naturalBalance(Currency currency) {
         return type.toNatural(signedBalance(currency));
+    }
+
+    /**
+     * Whether applying {@code netChange} (debits minus credits) in {@code currency} would take the
+     * account below zero on its normal side. Always false for accounts that allow a negative balance.
+     *
+     * @throws ArithmeticException if the new balance would overflow
+     */
+    public boolean wouldBeOverdrawnBy(Currency currency, long netChange) {
+        if (allowNegative) {
+            return false;
+        }
+        long balanceAfter = Math.addExact(signedBalance(currency), netChange);
+        return type.toNatural(balanceAfter) < 0L;
     }
 
     /**
@@ -93,10 +110,11 @@ public final class Account implements Serializable {
             if (!posting.accountId().equals(accountId)) {
                 continue;
             }
-            int i = Arrays.binarySearch(nextCurrencies, posting.currency());
+            String code = posting.currency().code();
+            int i = Arrays.binarySearch(nextCurrencies, code);
             if (i < 0) {
                 i = -i - 1;
-                nextCurrencies = insert(nextCurrencies, i, posting.currency());
+                nextCurrencies = insert(nextCurrencies, i, code);
                 nextBalances = insert(nextBalances, i);
             }
             nextBalances[i] = Math.addExact(nextBalances[i], posting.signedAmount());
@@ -105,10 +123,10 @@ public final class Account implements Serializable {
     }
 
     /** Natural-side balances for presentation; not used on the processing path. */
-    public Map<String, Long> naturalBalances() {
-        Map<String, Long> natural = new TreeMap<>();
+    public Map<Currency, Long> naturalBalances() {
+        Map<Currency, Long> natural = new TreeMap<>();
         for (int i = 0; i < currencies.length; i++) {
-            natural.put(currencies[i], type.toNatural(balances[i]));
+            natural.put(Currency.of(currencies[i]), type.toNatural(balances[i]));
         }
         return natural;
     }

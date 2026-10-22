@@ -1,6 +1,7 @@
 package com.offchain.ledger.web;
 
 import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Currency;
 import com.offchain.ledger.model.Posting;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.serde.annotation.Serdeable;
@@ -30,6 +31,6 @@ public final class Requests {
     /** Convenience for the common two-leg case: debit one account, credit another. */
     @Serdeable
     public record Transfer(@NotBlank String txId, @NotBlank String debitAccount, @NotBlank String creditAccount,
-                           @NotBlank String currency, @Positive long amount, @Nullable String description) {
+                           @NotNull Currency currency, @Positive long amount, @Nullable String description) {
     }
 }

@@ -1,6 +1,7 @@
 package com.offchain.ledger.persistence;
 
 import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Currency;
 import com.offchain.ledger.model.Direction;
 import com.offchain.ledger.model.LedgerEvent;
 import com.offchain.ledger.model.Posting;
@@ -41,7 +42,7 @@ public final class EventCodec {
                 out.writeStopBit(e.postings().size());
                 for (Posting p : e.postings()) {
                     out.writeUtf8(p.accountId());
-                    out.writeUtf8(p.currency());
+                    out.writeUtf8(p.currency().code());
                     out.writeByte((byte) p.direction().ordinal());
                     out.writeLong(p.amount());
                 }
@@ -72,7 +73,7 @@ public final class EventCodec {
                 int n = (int) in.readStopBit();
                 List<Posting> postings = new ArrayList<>(n);
                 for (int i = 0; i < n; i++) {
-                    postings.add(new Posting(in.readUtf8(), in.readUtf8(),
+                    postings.add(new Posting(in.readUtf8(), Currency.of(in.readUtf8()),
                             Direction.values()[in.readByte()], in.readLong()));
                 }
                 yield new LedgerEvent.JournalPosted(seq, ts, txId, description, postings);
