@@ -1,4 +1,5 @@
 ledger:
+  instance: test
   journal:
     path: build/test-journal/${random.uuid}
   hazelcast:

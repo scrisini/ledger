@@ -1,10 +1,10 @@
 package com.offchain.ledger;
 
-import com.offchain.ledger.domain.Account;
-import com.offchain.ledger.domain.AccountType;
-import com.offchain.ledger.domain.Direction;
-import com.offchain.ledger.domain.Posting;
-import com.offchain.ledger.domain.Postings;
+import com.offchain.ledger.model.Account;
+import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Direction;
+import com.offchain.ledger.model.Posting;
+import com.offchain.ledger.model.Postings;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

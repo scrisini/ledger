@@ -1,9 +1,10 @@
 plugins {
-    id("io.micronaut.application") version "4.6.2"
-    id("com.gradleup.shadow") version "8.3.6"
+    id("io.micronaut.application") version "5.0.2"
+    id("com.gradleup.shadow") version "9.6.1"
 }
 
-version = "0.1.0"
+version = "0.0.1-SNAPSHOT"
+description = "Double-entry, multi-currency ledger with an event-sourced journal"
 group = "com.offchain.ledger"
 
 repositories {
@@ -30,6 +31,10 @@ val chronicleJvmArgs = listOf(
     // Hazelcast internals (metrics, faster serialization)
     "--add-opens=java.management/sun.management=ALL-UNNAMED",
     "--add-opens=jdk.management/com.sun.management.internal=ALL-UNNAMED",
+    // JDK 24+: jffi (via Chronicle) loads native code and Chronicle uses sun.misc.Unsafe memory access.
+    // Allowed explicitly so the JDK doesn't warn now or block them in a later release.
+    "--enable-native-access=ALL-UNNAMED",
+    "--sun-misc-unsafe-memory-access=allow",
 )
 
 dependencies {
@@ -48,6 +53,7 @@ dependencies {
     implementation("org.springframework:spring-context")
     implementation("io.micronaut:micronaut-http-server-netty")
     implementation("io.micronaut:micronaut-management")
+    implementation("io.micronaut.problem:micronaut-problem-json")
     implementation("io.micronaut.serde:micronaut-serde-jackson")
     implementation("io.micronaut.validation:micronaut-validation")
     implementation("jakarta.validation:jakarta.validation-api")
@@ -71,6 +77,9 @@ dependencies {
 
     testImplementation("io.micronaut:micronaut-http-client")
     testImplementation("org.assertj:assertj-core")
+    testImplementation("org.mockito:mockito-core")
+    testCompileOnly("org.projectlombok:lombok")
+    testAnnotationProcessor("org.projectlombok:lombok")
 }
 
 application {
@@ -80,7 +89,7 @@ application {
 
 java {
     toolchain {
-        languageVersion = JavaLanguageVersion.of(21)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
@@ -99,6 +108,7 @@ micronaut {
 }
 
 // Lets `java -jar` pick up the module openings Chronicle needs without extra command-line flags.
+// The manifest has no equivalent of --sun-misc-unsafe-memory-access; `java -jar` prints one warning for it.
 tasks.withType<Jar> {
     manifest {
         attributes(
@@ -106,6 +116,7 @@ tasks.withType<Jar> {
                 .joinToString(" ") { it.substringAfter('=').substringBefore("=ALL-UNNAMED") },
             "Add-Opens" to chronicleJvmArgs.filter { it.startsWith("--add-opens") }
                 .joinToString(" ") { it.substringAfter('=').substringBefore("=ALL-UNNAMED") },
+            "Enable-Native-Access" to "ALL-UNNAMED",
         )
     }
 }

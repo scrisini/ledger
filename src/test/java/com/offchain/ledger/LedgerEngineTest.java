@@ -1,16 +1,16 @@
 package com.offchain.ledger;
 
-import com.offchain.ledger.command.CommandResult;
-import com.offchain.ledger.command.CommandResult.Status;
-import com.offchain.ledger.command.LedgerCommand;
-import com.offchain.ledger.domain.Account;
-import com.offchain.ledger.domain.AccountType;
-import com.offchain.ledger.domain.Direction;
-import com.offchain.ledger.domain.Posting;
-import com.offchain.ledger.engine.LedgerEngine;
-import com.offchain.ledger.event.LedgerEvent;
-import com.offchain.ledger.journal.EventJournal;
-import com.offchain.ledger.state.LedgerState;
+import com.offchain.ledger.model.CommandResult;
+import com.offchain.ledger.model.CommandResult.Status;
+import com.offchain.ledger.model.LedgerCommand;
+import com.offchain.ledger.model.Account;
+import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Direction;
+import com.offchain.ledger.model.Posting;
+import com.offchain.ledger.service.LedgerEngine;
+import com.offchain.ledger.model.LedgerEvent;
+import com.offchain.ledger.persistence.EventJournal;
+import com.offchain.ledger.persistence.LedgerState;
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;

@@ -1,10 +1,10 @@
 package com.offchain.ledger;
 
-import com.offchain.ledger.domain.AccountType;
-import com.offchain.ledger.domain.Direction;
-import com.offchain.ledger.domain.Posting;
-import com.offchain.ledger.event.EventCodec;
-import com.offchain.ledger.event.LedgerEvent;
+import com.offchain.ledger.model.AccountType;
+import com.offchain.ledger.model.Direction;
+import com.offchain.ledger.model.Posting;
+import com.offchain.ledger.persistence.EventCodec;
+import com.offchain.ledger.model.LedgerEvent;
 import net.openhft.chronicle.bytes.Bytes;
 import org.junit.jupiter.api.Test;
 
