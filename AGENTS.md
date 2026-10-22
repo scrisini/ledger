@@ -50,12 +50,18 @@ is the ledger's source of truth; never delete it to "fix" state. Rebuild state f
 ```
 com.offchain.ledger
 ├── config/       LedgerProperties (@ConfigurationProperties record), infrastructure beans, Clock
+├── metrics/      Ticker, LatencyTimer, LedgerMetrics: timing and meters, used by every layer
 ├── model/        immutable records: accounts, postings, commands, events, results
-├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), metrics, domain exceptions
+├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), domain exceptions
 ├── persistence/  EventJournal + EventCodec (Chronicle), LedgerState (Hazelcast), health indicators
 ├── client/       all calls to external systems (none yet; each must honour the outbound proxy)
 └── web/          REST controllers, ApiExceptionHandler (RFC 9457 problem details)
 ```
+
+Dependencies point one way: `web → service → persistence → model, metrics`, with `config`
+assembling the beans. `model` and `metrics` depend on nothing else in the project, and nothing
+depends on `web`. `ArchitectureTest` (ArchUnit) fails the build on a package cycle or a dependency
+in the wrong direction; fix the design rather than the rule.
 
 ## Service standards
 

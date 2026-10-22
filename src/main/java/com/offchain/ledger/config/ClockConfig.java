@@ -1,6 +1,6 @@
 package com.offchain.ledger.config;
 
-import com.offchain.ledger.service.Ticker;
+import com.offchain.ledger.metrics.Ticker;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 

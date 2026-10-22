@@ -1,7 +1,7 @@
 package com.offchain.ledger.persistence;
 
 import com.offchain.ledger.model.LedgerEvent;
-import com.offchain.ledger.service.LedgerMetrics;
+import com.offchain.ledger.metrics.LedgerMetrics;
 import net.openhft.chronicle.queue.ChronicleQueue;
 import net.openhft.chronicle.queue.ExcerptAppender;
 import net.openhft.chronicle.queue.ExcerptTailer;

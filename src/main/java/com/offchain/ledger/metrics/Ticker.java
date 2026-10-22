@@ -1,4 +1,4 @@
-package com.offchain.ledger.service;
+package com.offchain.ledger.metrics;
 
 /**
  * Monotonic time source for measuring how long something takes. Use {@link java.time.Clock} for

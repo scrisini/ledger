@@ -11,6 +11,8 @@ import com.lmax.disruptor.dsl.Disruptor;
 import com.lmax.disruptor.dsl.ProducerType;
 import com.lmax.disruptor.util.DaemonThreadFactory;
 import com.offchain.ledger.config.LedgerProperties;
+import com.offchain.ledger.metrics.LedgerMetrics;
+import com.offchain.ledger.metrics.Ticker;
 import com.offchain.ledger.model.CommandResult;
 import com.offchain.ledger.model.LedgerCommand;
 import io.micronaut.context.annotation.Context;
