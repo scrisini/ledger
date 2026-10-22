@@ -4,8 +4,9 @@ out/
 data/
 *.cq4
 *.cq4t
-.idea/workspace.xml
-.idea/shelf/
+# IDE settings are per developer; never commit them (AGENTS.md "Working agreements")
+.idea/
+*.iml
 !gradle/wrapper/gradle-wrapper.jar
 node_modules/
 *.log
