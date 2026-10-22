@@ -5,6 +5,7 @@ import com.hazelcast.config.JoinConfig;
 import com.hazelcast.config.MapConfig;
 import com.hazelcast.core.Hazelcast;
 import com.hazelcast.core.HazelcastInstance;
+import com.offchain.ledger.logging.LogEvent;
 import com.offchain.ledger.persistence.LedgerState;
 import lombok.extern.slf4j.Slf4j;
 import net.openhft.chronicle.queue.ChronicleQueue;
@@ -23,7 +24,7 @@ public class LedgerConfiguration {
     @Bean(destroyMethod = "close")
     public ChronicleQueue eventQueue(LedgerProperties properties) {
         String path = properties.journal().path();
-        log.info("Opening event journal at {}", path);
+        LogEvent.JOURNAL_OPENED.at(log).with("journal_path", path).log();
         return ChronicleQueue.singleBuilder(path)
                 .rollCycle(RollCycles.FAST_DAILY)
                 .build();
@@ -50,8 +51,12 @@ public class LedgerConfiguration {
         for (String map : new String[]{LedgerState.ACCOUNTS_MAP, LedgerState.TX_INDEX_MAP, LedgerState.META_MAP}) {
             config.addMapConfig(new MapConfig(map).setBackupCount(settings.backupCount()));
         }
-        log.info("Starting Hazelcast member: cluster {}, port {}, members {}", settings.clusterName(), settings.port(),
-                settings.members().isEmpty() ? "standalone" : settings.members());
-        return Hazelcast.newHazelcastInstance(config);
+        HazelcastInstance member = Hazelcast.newHazelcastInstance(config);
+        LogEvent.HAZELCAST_STARTED.at(log)
+                .with("cluster", settings.clusterName())
+                .with("port", settings.port())
+                .with("members", settings.members().isEmpty() ? "standalone" : String.join(",", settings.members()))
+                .log();
+        return member;
     }
 }

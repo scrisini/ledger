@@ -1,6 +1,8 @@
 package com.offchain.ledger.service;
 
 import com.lmax.disruptor.EventHandler;
+import com.offchain.ledger.logging.LogEvent;
+import com.offchain.ledger.logging.RequestIds;
 import com.offchain.ledger.metrics.LedgerMetrics;
 import com.offchain.ledger.model.Account;
 import com.offchain.ledger.model.CommandResult;
@@ -53,9 +55,10 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
     void recover() {
         long last = journal.lastSeq();
         long from = Math.min(state.lastAppliedSeq(), last) + 1;
-        log.info("Recovering ledger state: journal at seq {}, replaying from {}", last, from);
-        CommandResult result = replay(from, false);
-        log.info("Recovery complete: {}", result.message());
+        LogEvent.RECOVERY_STARTED.at(log).with("journal_seq", last).with("from_seq", from).log();
+        ReplayCount count = replayJournalFrom(from);
+        LogEvent.RECOVERY_COMPLETED.at(log)
+                .with("journal_seq", last).with("applied", count.applied).with("skipped", count.skipped).log();
         nextSeq = last + 1;
         lastJournaledSeq = last;
     }
@@ -66,19 +69,33 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
 
     @Override
     public void onEvent(CommandSlot slot, long sequence, boolean endOfBatch) {
-        try {
+        try (RequestIds.Scope ignored = RequestIds.bind(slot.requestId)) {
             if (stateDirty) {
                 repairState();
             }
             slot.result = switch (slot.command) {
                 case LedgerCommand.OpenAccount c -> openAccount(c);
                 case LedgerCommand.PostJournal c -> postJournal(c);
-                case LedgerCommand.Replay c -> replay(c.fromSeq(), c.resetState());
+                case LedgerCommand.Replay c -> replayRequested(c);
             };
         } catch (Throwable t) {
-            log.error("Failed to process {}", slot.command, t);
+            try (RequestIds.Scope ignored = RequestIds.bind(slot.requestId)) {
+                LogEvent.COMMAND_PROCESSING_FAILED.at(log)
+                        .with("command", slot.command.getClass().getSimpleName())
+                        .with("reference", referenceOf(slot.command))
+                        .cause(t)
+                        .log();
+            }
             slot.error = t;
         }
+    }
+
+    private static String referenceOf(LedgerCommand command) {
+        return switch (command) {
+            case LedgerCommand.OpenAccount c -> c.accountId();
+            case LedgerCommand.PostJournal c -> c.txId();
+            case LedgerCommand.Replay c -> "replay";
+        };
     }
 
     private CommandResult openAccount(LedgerCommand.OpenAccount c) {
@@ -102,6 +119,7 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
         Optional<Long> posted = state.postedSeq(c.txId());
         if (posted.isPresent()) {
             metrics.duplicate();
+            LogEvent.DUPLICATE_TRANSACTION.at(log).with("tx_id", c.txId()).with("seq", posted.get()).log();
             return CommandResult.duplicate(posted.get(), c.txId());
         }
         Optional<Failure> failure = validate(c.postings());
@@ -200,6 +218,12 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
     private CommandResult reject(String reference, Rejection rejection, String reason) {
         LedgerEvent.CommandRejected event = new LedgerEvent.CommandRejected(nextSeq, clock.millis(), reference, reason);
         commit(event, reference);
+        LogEvent.COMMAND_REJECTED.at(log)
+                .with("reference", reference)
+                .with("seq", event.seq())
+                .with("rejection", rejection)
+                .with("reason", reason)
+                .log();
         return CommandResult.rejected(event.seq(), reference, rejection, reason);
     }
 
@@ -213,29 +237,38 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
             state.apply(event);
         } catch (RuntimeException e) {
             stateDirty = true;
-            log.error("Event {} journaled but not applied; state will be repaired from the journal", event.seq(), e);
+            LogEvent.STATE_APPLY_FAILED.at(log).with("seq", event.seq()).with("event_type", event.type()).cause(e).log();
         }
         return CommandResult.accepted(event.seq(), reference);
     }
 
     private void repairState() {
         long from = state.lastAppliedSeq() + 1;
-        log.warn("Repairing ledger state from seq {}", from);
-        replay(from, false);
+        LogEvent.STATE_REPAIR_STARTED.at(log).with("from_seq", from).log();
+        replayJournalFrom(from);
         stateDirty = false;
     }
 
-    private CommandResult replay(long fromSeq, boolean resetState) {
-        if (resetState) {
-            if (fromSeq > 1) {
+    /** An operator replay: optionally wipes Hazelcast first, then re-applies the journal from {@code fromSeq}. */
+    private CommandResult replayRequested(LedgerCommand.Replay c) {
+        if (c.resetState()) {
+            if (c.fromSeq() > 1) {
                 return CommandResult.rejected(0, "replay", Rejection.INVALID, "a state reset must replay from seq 1");
             }
-            log.warn("Resetting ledger state before replay");
+            LogEvent.STATE_RESET.at(log).log();
             state.reset();
         }
-        ReplayCount count = metrics.replay().time(() -> applyJournalFrom(Math.max(fromSeq, 1)));
-        metrics.replayed(count.applied, count.skipped);
+        long from = Math.max(c.fromSeq(), 1);
+        ReplayCount count = replayJournalFrom(from);
+        LogEvent.REPLAY_COMPLETED.at(log)
+                .with("from_seq", from).with("applied", count.applied).with("skipped", count.skipped).log();
         return CommandResult.accepted(lastJournaledSeq, "replay", count.toString());
+    }
+
+    private ReplayCount replayJournalFrom(long fromSeq) {
+        ReplayCount count = metrics.replay().time(() -> applyJournalFrom(fromSeq));
+        metrics.replayed(count.applied, count.skipped);
+        return count;
     }
 
     private ReplayCount applyJournalFrom(long fromSeq) {

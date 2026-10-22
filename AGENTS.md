@@ -50,6 +50,7 @@ is the ledger's source of truth; never delete it to "fix" state. Rebuild state f
 ```
 com.offchain.ledger
 ├── config/       LedgerProperties (@ConfigurationProperties record), infrastructure beans, Clock
+├── logging/      LogEvent catalogue, EventLog, RequestIds, ECS encoder: logs for support
 ├── metrics/      Ticker, LatencyTimer, LedgerMetrics: timing and meters, used by every layer
 ├── model/        immutable records: accounts, postings, commands, events, results
 ├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), domain exceptions
@@ -59,7 +60,7 @@ com.offchain.ledger
 ```
 
 Dependencies point one way: `web → service → persistence → model, metrics`, with `config`
-assembling the beans. `model` and `metrics` depend on nothing else in the project, and nothing
+assembling the beans. `model`, `metrics` and `logging` depend on nothing else in the project, and nothing
 depends on `web`. `ArchitectureTest` (ArchUnit) fails the build on a package cycle or a dependency
 in the wrong direction; fix the design rather than the rule.
 
@@ -88,10 +89,25 @@ in the wrong direction; fix the design rather than the rule.
 - Controllers that block (any Hazelcast or journal read) run on `@ExecuteOn(TaskExecutors.BLOCKING)`,
   which uses virtual threads; never block the Netty event loop.
 
-**Logging**
+**Logging** (for production support and log processors)
 - Lombok `@Slf4j` on the class; never declare `LoggerFactory` loggers by hand.
-- Parameterised messages (`log.info("Connected to {}", host)`); INFO for lifecycle, WARN for
-  recoverable problems, ERROR for things that need action. Never log secrets or tokens.
+- **Every operational log line is a catalogued event:** `LogEvent.X.at(log).with("tx_id", id).cause(e).log()`.
+  Don't call `log.info/warn/error` directly. A new situation gets a new `LogEvent` constant, with
+  a stable code (`LEDGER-nnnn`, never reused or renumbered), a fixed level and a summary saying
+  what happened, what it means for callers and what happens next. It also gets a section in
+  `docs/runbook.md` with the same anchor. `LogEventCatalogueTest` fails the build if either is
+  missing.
+- Levels: INFO for lifecycle and business outcomes, WARN for problems the system recovers from or
+  that callers retry, ERROR for things a person must act on. Alert rules key on codes, so keep a
+  code's level stable.
+- Details are `ledger.*` fields (snake_case) holding identifiers and reasons (txId, seq, account
+  id): never whole commands, request bodies, amounts in bulk, secrets or tokens.
+- Field names follow the Elastic Common Schema (`event.code`, `event.reference`,
+  `http.request.id`, `error.*`); constants are in `LogFields`.
+- Production logs are ECS JSON, one object per line (`LEDGER_LOG_FORMAT=json`). Nothing else may
+  write to stdout in that mode.
+- Work handed to threads Micronaut doesn't manage must carry the request id:
+  `try (RequestIds.Scope s = RequestIds.bind(requestId)) { ... }`.
 
 **Configuration**
 - Every setting is a field on the `LedgerProperties` record (or a nested record) under `ledger.*`,
@@ -209,7 +225,7 @@ BREAKING-CHANGE: <what breaks and how to migrate>
 | `docs`, `test`, `build`, `ci`, `chore`, `style` | everything else | none |
 | any type with `!` or a `BREAKING CHANGE:` footer | incompatible change | **major** |
 
-- **Scopes:** `api`, `engine`, `journal`, `state`, `model`, `config`, `metrics`, `deps`. Lower-case
+- **Scopes:** `api`, `engine`, `journal`, `state`, `model`, `config`, `metrics`, `logging`, `deps`. Lower-case
   kebab-case; other scopes only warn.
 - **Subject:** an imperative verb, **starting with a lower-case letter** (`add REST endpoint`, not
   `REST endpoint…`), no full stop. Describe the effect for a changelog reader, not the
@@ -288,6 +304,10 @@ BREAKING-CHANGE: <what breaks and how to migrate>
   include `--enable-native-access` and `--sun-misc-unsafe-memory-access=allow`: jffi and Chronicle
   rely on `sun.misc.Unsafe`, which the JDK is removing, so check their releases before each JDK
   upgrade.
+- **logback-ecs-encoder 1.8.0 ignores SLF4J key-value pairs.** `EcsKeyValueEncoder` adds them
+  through the encoder's `addCustomFields` hook. `EcsKeyValueEncoderTest` parses real output as
+  JSON and fails if an upgrade breaks it; delete the subclass if a later version supports
+  key-value pairs.
 - **Don't return a zalando `Problem` as a response body.** micronaut-problem-json's `Problem` is a
   `Throwable`, and serialising it as a body leaks the stack trace. `ApiExceptionHandler` builds the
   RFC 9457 body as a plain map; `LedgerApiTest` guards against `stackTrace` reappearing.

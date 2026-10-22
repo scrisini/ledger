@@ -36,6 +36,14 @@ class ArchitectureTest {
                             "com.offchain.ledger.web..");
 
     @ArchTest
+    static final ArchRule loggingDependsOnNoOtherPackage =
+            noClasses().that().resideInAPackage("com.offchain.ledger.logging..")
+                    .should().dependOnClassesThat().resideInAnyPackage(
+                            "com.offchain.ledger.config..", "com.offchain.ledger.metrics..",
+                            "com.offchain.ledger.model..", "com.offchain.ledger.persistence..",
+                            "com.offchain.ledger.service..", "com.offchain.ledger.web..");
+
+    @ArchTest
     static final ArchRule onlyWebKnowsAboutHttp =
             noClasses().that().resideOutsideOfPackage("com.offchain.ledger.web..")
                     .should().dependOnClassesThat().resideInAPackage("io.micronaut.http..");
