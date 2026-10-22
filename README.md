@@ -574,4 +574,9 @@ like that, or semantic-release ignores it. `.githooks/commit-msg` (installed wit
   be a valid Conventional Commit carrying the highest bump in the branch.
 - After every merge to `main`, **back-merge `main` into `develop`** with a merge commit, so the
   next release PR has no conflicts.
-- `scripts/github-branch-rules.sh` enforces this on GitHub; run it without arguments for a dry run.
+- **GitHub does not enforce these rules.** The repository is private on a free plan, where GitHub
+  doesn't offer rulesets, so nothing blocks a direct push to `main` or `develop` or the wrong
+  merge method. Follow them by hand, and only merge a pull request once its `commitlint` check
+  has passed.
+- `scripts/github-branch-rules.sh --apply` would enforce them with rulesets once the account has
+  GitHub Pro (or the repository is public); run it without arguments for a dry run.
