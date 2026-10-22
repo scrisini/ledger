@@ -33,6 +33,7 @@ Double-entry, multi-currency ledger with an event-sourced journal.
 ```bash
 ./gradlew test                 # all tests (offline); must pass before committing
 ./gradlew compileJava          # fast compile check
+./gradlew jmh                  # microbenchmarks in src/jmh (minutes; not part of test)
 scripts/dev.sh check           # verify local prerequisites
 scripts/dev.sh run [args...]   # the app on :8080; args are Micronaut --key=value properties
 scripts/dev.sh status          # app and dependency health
@@ -96,9 +97,10 @@ com.offchain.ledger
 
 **Metrics and health**
 - Micrometer. REST calls are timed by `http.server.requests` with p50/p95/p99 configured.
-- Every call to a dependency (Chronicle, Hazelcast, any future external API) gets a timer tagged
-  with `outcome=success|error` (`LedgerMetrics.Dependency`), plus counters for what it moves
-  (events, postings).
+- Every call to a dependency (Chronicle, Hazelcast, any future external API) is wrapped in a
+  `LatencyTimer`, which tags it `outcome=success|error`, plus counters for what it moves (events,
+  postings). Write it as one line: `metrics.stateRead().time(() -> map.get(key))`; no
+  hand-written start/stop or try/finally around a call.
 - Meter names are `ledger.<area>.<thing>`; each meter keeps the same tag keys. Document meters in
   the README metrics table.
 - A Micronaut `HealthIndicator` for each dependency (`hazelcast`, `journal`).
@@ -119,11 +121,13 @@ com.offchain.ledger
   `Math.addExact`/`negateExact`, so overflow rejects the entry instead of wrapping.
 - Balances are held in primitive `long[]` arrays; the processing path never boxes. `BigDecimal` is
   only allowed at system boundaries.
-- Don't claim something is faster without measuring it.
+- Don't claim something is faster without measuring it. Measure with a JMH benchmark in
+  `src/jmh` (`./gradlew jmh`; the gc profiler reports bytes allocated per operation).
 
 **Time, concurrency and resilience**
-- Inject `java.time.Clock`; never call `Instant.now()` or `System.currentTimeMillis()` in services.
-  (`System.nanoTime()` for measuring latency is fine.)
+- Inject `java.time.Clock` for wall-clock time and `Ticker` for durations; never call
+  `Instant.now()`, `System.currentTimeMillis()` or `System.nanoTime()` directly. `Ticker.SYSTEM` is
+  the one place `System.nanoTime()` is read, and tests substitute a hand-advanced ticker.
 - Timeouts on all I/O: `ledger.command-timeout` bounds every request and
   `ledger.hazelcast.operation-timeout` every map operation. Virtual threads for blocking I/O.
 - State is recovered from the journal before traffic starts (`LedgerEngine` is an eager `@Context`

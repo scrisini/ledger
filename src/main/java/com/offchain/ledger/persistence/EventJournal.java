@@ -34,79 +34,70 @@ public class EventJournal {
         this.metrics = metrics;
     }
 
-    /** Appends the event and returns its Chronicle index. Single-writer only. */
-    public long append(LedgerEvent event) {
-        long start = System.nanoTime();
-        boolean ok = false;
-        try {
-            if (appender == null) {
-                appender = queue.createAppender();
-            }
-            try (DocumentContext dc = appender.writingDocument()) {
-                EventCodec.write(event, dc.wire().bytes());
-            }
-            ok = true;
-            return appender.lastIndexAppended();
-        } finally {
-            metrics.journalAppend().record(start, ok);
-        }
+    /** Appends the event. Single-writer only. */
+    public void append(LedgerEvent event) {
+        metrics.journalAppend().time(() -> write(event));
     }
 
-    /** Streams events with {@code seq >= fromSeq} in journal order. Returns the number visited. */
+    /** Streams events with {@code seq >= fromSeq} in journal order. Returns how many were streamed. */
     public long forEach(long fromSeq, Consumer<LedgerEvent> consumer) {
-        long start = System.nanoTime();
-        boolean ok = false;
-        long visited = 0;
-        try (ExcerptTailer tailer = queue.createTailer()) {
-            while (true) {
-                try (DocumentContext dc = tailer.readingDocument()) {
-                    if (!dc.isPresent()) {
-                        ok = true;
-                        return visited;
-                    }
-                    LedgerEvent event = EventCodec.read(dc.wire().bytes());
-                    if (event.seq() >= fromSeq) {
-                        consumer.accept(event);
-                        visited++;
-                    }
-                }
-            }
-        } finally {
-            metrics.journalRead().record(start, ok);
-            metrics.eventsRead(visited);
+        return scan(fromSeq, Long.MAX_VALUE, consumer);
+    }
+
+    /** Up to {@code limit} events with {@code seq >= fromSeq}, in journal order. */
+    public List<LedgerEvent> read(long fromSeq, int limit) {
+        List<LedgerEvent> events = new ArrayList<>(Math.min(limit, 1024));
+        scan(fromSeq, limit, events::add);
+        return events;
+    }
+
+    /** Sequence of the last journaled event, or 0 if the journal is empty. */
+    public long lastSeq() {
+        return metrics.journalRead().time(this::readLastSeq);
+    }
+
+    private long scan(long fromSeq, long limit, Consumer<LedgerEvent> consumer) {
+        long count = metrics.journalRead().time(() -> readEvents(fromSeq, limit, consumer));
+        metrics.eventsRead(count);
+        return count;
+    }
+
+    private void write(LedgerEvent event) {
+        try (DocumentContext dc = appender().writingDocument()) {
+            EventCodec.write(event, dc.wire().bytes());
         }
     }
 
-    public List<LedgerEvent> read(long fromSeq, int limit) {
-        long start = System.nanoTime();
-        boolean ok = false;
-        List<LedgerEvent> events = new ArrayList<>(Math.min(limit, 1024));
+    private ExcerptAppender appender() {
+        if (appender == null) {
+            appender = queue.createAppender();
+        }
+        return appender;
+    }
+
+    private long readEvents(long fromSeq, long limit, Consumer<LedgerEvent> consumer) {
+        long count = 0;
         try (ExcerptTailer tailer = queue.createTailer()) {
-            while (events.size() < limit) {
+            while (count < limit) {
                 try (DocumentContext dc = tailer.readingDocument()) {
                     if (!dc.isPresent()) {
                         break;
                     }
                     LedgerEvent event = EventCodec.read(dc.wire().bytes());
                     if (event.seq() >= fromSeq) {
-                        events.add(event);
+                        consumer.accept(event);
+                        count++;
                     }
                 }
             }
-            ok = true;
-            return events;
-        } finally {
-            metrics.journalRead().record(start, ok);
-            metrics.eventsRead(events.size());
         }
+        return count;
     }
 
-    /** Sequence of the last journaled event, or 0 if the journal is empty. */
-    public long lastSeq() {
-        try (ExcerptTailer tailer = queue.createTailer().direction(TailerDirection.BACKWARD).toEnd()) {
-            try (DocumentContext dc = tailer.readingDocument()) {
-                return dc.isPresent() ? EventCodec.read(dc.wire().bytes()).seq() : 0L;
-            }
+    private long readLastSeq() {
+        try (ExcerptTailer tailer = queue.createTailer().direction(TailerDirection.BACKWARD).toEnd();
+             DocumentContext dc = tailer.readingDocument()) {
+            return dc.isPresent() ? EventCodec.read(dc.wire().bytes()).seq() : 0L;
         }
     }
 }

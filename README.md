@@ -80,6 +80,7 @@ scripts/dev.sh status    # in another terminal
 ./gradlew run
 ./gradlew test
 ./gradlew shadowJar && java -jar build/libs/offchain-ledger-0.0.1-SNAPSHOT-all.jar
+./gradlew jmh            # microbenchmarks (several minutes); results in build/results/jmh/results.txt
 ```
 
 The JVM `--add-opens`/`--add-exports` and `--enable-native-access` flags that Chronicle and
@@ -190,11 +191,11 @@ directly. Destinations the proxy must allow:
 | `http.server.requests` | timer, p50/p95/p99 | `method`, `uri`, `status`, `exception` |
 | `ledger.command.latency` | timer, p50/p95/p99/p99.9 + histogram; publish to reply | `command`, `status` |
 | `ledger.journal.append` | timer, Chronicle append | `outcome` |
-| `ledger.journal.read` | timer, Chronicle scan (replay, review) | `outcome` |
+| `ledger.journal.read` | timer, Chronicle read (replay, review, last seq) | `outcome` |
 | `ledger.journal.events.read` | counter | |
 | `ledger.state.read` | timer, Hazelcast read | `outcome` |
-| `ledger.state.apply` | timer, Hazelcast write of one event | `outcome` |
-| `ledger.replay` | timer | |
+| `ledger.state.apply` | timer, Hazelcast write (one event, or a reset) | `outcome` |
+| `ledger.replay` | timer, journal replay into Hazelcast | `outcome` |
 | `ledger.replay.events` | counter | `result` (`applied`, `skipped`) |
 | `ledger.events` | counter | `type` |
 | `ledger.postings` | counter | `currency` |

@@ -23,10 +23,10 @@ public class ReplyHandler implements EventHandler<CommandSlot> {
     public void onEvent(CommandSlot slot, long sequence, boolean endOfBatch) {
         String command = slot.command.getClass().getSimpleName();
         if (slot.error != null) {
-            metrics.recordCommand(command, "ERROR", System.nanoTime() - slot.publishedNanos);
+            metrics.commandCompleted(command, "ERROR", slot.publishedAtNanos);
             slot.reply.completeExceptionally(slot.error);
         } else {
-            metrics.recordCommand(command, slot.result.status().name(), System.nanoTime() - slot.publishedNanos);
+            metrics.commandCompleted(command, slot.result.status().name(), slot.publishedAtNanos);
             slot.reply.complete(slot.result);
         }
         slot.clear();

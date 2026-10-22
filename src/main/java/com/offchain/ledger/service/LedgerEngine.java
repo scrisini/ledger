@@ -38,6 +38,7 @@ public class LedgerEngine {
     private final LedgerProcessor processor;
     private final ReplyHandler replyHandler;
     private final LedgerMetrics metrics;
+    private final Ticker ticker;
     private final LedgerProperties.Disruptor settings;
     private final Duration commandTimeout;
 
@@ -46,10 +47,11 @@ public class LedgerEngine {
 
     @Autowired
     public LedgerEngine(LedgerProcessor processor, ReplyHandler replyHandler, LedgerMetrics metrics,
-                        LedgerProperties properties) {
+                        Ticker ticker, LedgerProperties properties) {
         this.processor = processor;
         this.replyHandler = replyHandler;
         this.metrics = metrics;
+        this.ticker = ticker;
         this.settings = properties.disruptor();
         this.commandTimeout = properties.commandTimeout();
     }
@@ -73,8 +75,8 @@ public class LedgerEngine {
     public CompletableFuture<CommandResult> submit(LedgerCommand command) {
         CompletableFuture<CommandResult> reply = new CompletableFuture<>();
         boolean published = ringBuffer.tryPublishEvent(
-                (slot, seq, cmd, future, nanos) -> slot.set(cmd, future, nanos),
-                command, reply, System.nanoTime());
+                (slot, seq, cmd, future, publishedAt) -> slot.set(cmd, future, publishedAt),
+                command, reply, ticker.nanoTime());
         if (!published) {
             metrics.backpressure();
             reply.completeExceptionally(new LedgerUnavailableException("ledger ring buffer is full; retry later"));

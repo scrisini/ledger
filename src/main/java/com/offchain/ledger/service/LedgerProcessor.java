@@ -215,10 +215,33 @@ public class LedgerProcessor implements EventHandler<CommandSlot> {
             log.warn("Resetting ledger state before replay");
             state.reset();
         }
-        long t0 = System.nanoTime();
-        long[] counts = new long[2];
-        journal.forEach(Math.max(fromSeq, 1), event -> counts[state.apply(event) ? 0 : 1]++);
-        metrics.recordReplay(System.nanoTime() - t0, counts[0], counts[1]);
-        return CommandResult.accepted(lastJournaledSeq, "replay", "applied=" + counts[0] + " skipped=" + counts[1]);
+        ReplayCount count = metrics.replay().time(() -> applyJournalFrom(Math.max(fromSeq, 1)));
+        metrics.replayed(count.applied, count.skipped);
+        return CommandResult.accepted(lastJournaledSeq, "replay", count.toString());
+    }
+
+    private ReplayCount applyJournalFrom(long fromSeq) {
+        ReplayCount count = new ReplayCount();
+        journal.forEach(fromSeq, event -> count.add(state.apply(event)));
+        return count;
+    }
+
+    /** Events a replay applied, and those it skipped because state already had them. */
+    private static final class ReplayCount {
+        long applied;
+        long skipped;
+
+        void add(boolean changedState) {
+            if (changedState) {
+                applied++;
+            } else {
+                skipped++;
+            }
+        }
+
+        @Override
+        public String toString() {
+            return "applied=" + applied + " skipped=" + skipped;
+        }
     }
 }
