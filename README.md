@@ -21,6 +21,9 @@ HTTP threads ──tryPublish──▶ [ Disruptor ring buffer ] ──▶ Ledge
 * On startup the journal is replayed into Hazelcast. If the whole cluster was lost, state is
   rebuilt entirely from the journal.
 
+New to the codebase? Start with the [Design guide](#design-guide): the decisions and patterns,
+what each package is for, and why.
+
 **Stack:** Java 25 · Micronaut 5.2.3 (beans declared with Spring annotations via micronaut-spring) ·
 Gradle (wrapper) · Lombok · LMAX Disruptor · Chronicle Queue · Hazelcast · Micrometer
 
@@ -222,16 +225,289 @@ timestamp in ms (long), then:
 | `ledger-tx-index` | txId → seq at which it was posted |
 | `ledger-meta` | `lastAppliedSeq` → highest seq applied |
 
-## Layout
+## Design guide
+
+This section explains **why** the ledger is built the way it is, for engineers learning the
+fundamentals. Each decision names the pattern, the problem it solves, where to find it in the
+code, and what it costs. Nothing here is free: every decision trades one property for another.
+
+### The big picture
+
+```mermaid
+flowchart LR
+    subgraph write ["Write side (commands)"]
+        C[HTTP request threads] -- tryPublish --> RB[(Disruptor<br/>ring buffer)]
+        RB --> P["LedgerProcessor<br/>(single writer)"]
+        P -- "1. append" --> J[(Chronicle journal<br/>source of truth)]
+        P -- "2. apply" --> H[(Hazelcast state<br/>derived view)]
+        P --> R[ReplyHandler] -- complete future --> C
+    end
+    subgraph read ["Read side (queries)"]
+        Q[HTTP request threads] -- get --> H
+        Q -- scan --> J
+    end
+```
+
+Commands (open an account, post an entry) take the write path. Queries (balances, trial balance,
+the event log) read directly. The two sides never block each other.
+
+### Design decisions
+
+**1. Event sourcing: the journal is the truth, state is derived**
+- *Problem:* a ledger must be auditable and recoverable. "What was the balance, and why?" must
+  always have an answer.
+- *Decision:* every change is recorded as an immutable event (`AccountOpened`, `JournalPosted`,
+  `CommandRejected`) in an append-only journal. Balances in Hazelcast are a *projection*: they
+  can be thrown away and rebuilt by replaying the journal (`POST /api/v1/events/replay?reset=true`).
+- *Where:* `persistence/EventJournal`, `persistence/LedgerState`, `model/LedgerEvent`.
+- *Cost:* replay takes time as the journal grows; production systems add snapshots.
+
+**2. Write-ahead logging**
+- *Problem:* if the process crashes halfway through an update, state must not be half-applied.
+- *Decision:* an event is appended to the journal *before* it touches state. If the state write
+  fails, the processor replays from the journal before handling the next command (`repairState`).
+- *Where:* `LedgerProcessor.commit`.
+
+**3. Single writer principle**
+- *Problem:* many threads updating the same balances need locks, and locks under contention are
+  slow and easy to get wrong (deadlocks, lost updates).
+- *Decision:* exactly **one thread** validates and applies every command. Any number of threads may
+  submit, but only one writes. No locks, no races, and a total order of events for free.
+- *Where:* `LedgerProcessor` (the writer), `LedgerEngine` (how commands get to it).
+- *Cost:* throughput is capped by one core; it scales up (a faster core), not out (more nodes).
+  It's the same reason only one node may write (see Deployment notes).
+
+**4. The Disruptor (a lock-free ring buffer)**
+- *Problem:* handing work from many threads to one thread through a normal queue allocates
+  objects and contends on locks.
+- *Decision:* LMAX Disruptor: a fixed ring of **pre-allocated** slots (`CommandSlot`) that are
+  reused forever, so there's no allocation and no garbage per command. Producers claim slots with
+  atomic sequence numbers; consumers follow in a pipeline (processor, then reply handler).
+- *Where:* `LedgerEngine.start`, `CommandSlot`, `ReplyHandler`.
+- *Pattern:* producer–consumer pipeline, *object pool*. The idea of designing with the hardware's
+  behaviour in mind (caches, cores, memory) is called *mechanical sympathy*.
+
+**5. CQRS: separate the write path from the read path**
+- *Decision:* writes are commands through the single writer; reads go straight to Hazelcast.
+  A slow balance query can never delay a payment, and reads scale with Hazelcast.
+- *Where:* `web/*Controller` call `LedgerEngine.execute` for writes and `LedgerState` for reads.
+- *Cost:* a read can't see a command that is still in the pipeline. A command's response is only
+  sent after it has been applied, so anything read after that response includes it.
+
+**6. Idempotency at two levels**
+- *Problem:* networks retry. The same payment must never post twice, and replaying the journal
+  must never double-count.
+- *Decision:* (a) each `txId` is recorded, and a repeat returns `DUPLICATE` with the original
+  `seq`; (b) each account stores the `seq` of the last event applied to it, so applying an old
+  event again is a no-op.
+- *Where:* `LedgerState.postedSeq`, `Account.lastAppliedSeq`, `LedgerState.postJournal`.
+
+**7. Money as integers (fixed-point)**
+- *Problem:* `double` cannot represent 0.10 exactly; rounding errors in money are bugs.
+  `BigDecimal` is exact but allocates on every operation.
+- *Decision:* amounts are `long` minor units (cents, satoshis). Every add is `Math.addExact`, so
+  an overflow is rejected instead of silently wrapping to a wrong number.
+- *Where:* `model/Account`, `model/Postings`, `model/AccountType.toNatural`.
+
+**8. Immutable models: records, sealed interfaces, exhaustive `switch`**
+- *Decision:* commands, events and results are Java `record`s (immutable, value equality) grouped
+  in `sealed` interfaces. A `switch` over a sealed type must handle every case, so adding a new
+  event type is a **compile error** everywhere it isn't handled yet.
+- *Where:* `model/LedgerCommand`, `model/LedgerEvent`, `LedgerProcessor.onEvent`.
+- *Pattern:* *command* (a request as an object), algebraic data types.
+
+**9. Dependency injection through the constructor, resolved at compile time**
+- *Decision:* every class receives what it needs through its constructor and never creates its
+  own collaborators. Beans use familiar Spring annotations (`@Service`, `@Component`), but
+  Micronaut wires them **at compile time**: no reflection, fast startup (about 1 s), and a missing
+  bean is a build error, not a production surprise.
+- *Why it matters for learning:* constructor injection makes dependencies visible and lets tests
+  pass in fakes (see decision 12).
+
+**10. Configuration as a validated, immutable record**
+- *Decision:* all settings bind to `LedgerProperties` and are checked in its constructor. A ring
+  size that isn't a power of two stops the app at startup with a message naming the setting.
+- *Principle:* **fail fast**. A config error found at 3 a.m. under load is far more expensive than
+  one found at startup.
+
+**11. Domain exceptions, translated at the edge**
+- *Decision:* services throw meaningful exceptions (`CommandRejectedException`,
+  `AccountNotFoundException`); only `web/ApiExceptionHandler` knows about HTTP and turns them into
+  RFC 9457 problem details (400, 404, 409, 503).
+- *Why:* business logic stays free of HTTP, and every error has one consistent shape.
+
+**12. Abstract time: `Clock` and `Ticker`**
+- *Problem:* code that calls `System.currentTimeMillis()` or `System.nanoTime()` directly can't be
+  tested deterministically.
+- *Decision:* inject `Clock` for timestamps and `Ticker` for durations. Tests substitute a fixed
+  clock (`ClockTest`) and a hand-advanced ticker (`LatencyTimerTest`) and assert exact values.
+- *Pattern:* *dependency inversion*: depend on a small interface, not a concrete static call.
+
+**13. Execute-around for measurement (`LatencyTimer`)**
+- *Decision:* timing logic is written once; callers pass the work in:
+  `metrics.stateRead().time(() -> map.get(key))`. The wrapper starts the clock, runs the call,
+  records success or error, and rethrows.
+- *Pattern:* *execute-around* (also called *around advice*); a cousin of the *decorator*.
+- *Cost, measured:* see `src/jmh`. Timing costs about 90 ns per call in both styles, and the
+  lambda is *usually*, not always, optimised away (24 B/op in one benchmark fork).
+
+**14. Backpressure and timeouts**
+- *Decision:* if the ring buffer is full, the request fails fast with 503 instead of queueing
+  forever (`tryPublishEvent`). Every request is bounded by `ledger.command-timeout`.
+- *Why:* an overloaded system should say "not now" quickly rather than slowly fall over.
+
+**15. An explicit, versioned binary format**
+- *Decision:* `EventCodec` writes each event field by field, after a version byte. It's fast, has
+  no reflection, and the on-disk format is visible in one file.
+- *Rule:* never change an existing layout; add a new version and keep reading old ones. Data
+  outlives code.
+
+### Patterns at a glance
+
+| Pattern | Where |
+|---|---|
+| Event sourcing, write-ahead log | `EventJournal`, `LedgerProcessor.commit` |
+| Single writer, producer–consumer pipeline | `LedgerEngine`, `LedgerProcessor`, `ReplyHandler` |
+| Object pool (pre-allocated slots) | `CommandSlot` |
+| CQRS | writes via `LedgerEngine`, reads via `LedgerState` |
+| Command | `LedgerCommand` |
+| Strategy | `LedgerProperties.WaitStrategy` → Disruptor wait strategies |
+| Execute-around / decorator | `LatencyTimer` |
+| Dependency inversion | `Ticker`, `Clock`, constructor injection everywhere |
+| Factory | `LedgerConfiguration`, `ClockConfig` (`@Bean` methods) |
+| Value object | `Posting`, `Account`, every `record` |
+| Exception translation | `ApiExceptionHandler` |
+
+### Packages: purpose and why
 
 ```
 com.offchain.ledger
-├── config/       LedgerProperties, infrastructure beans (Chronicle, Hazelcast), Clock
-├── model/        accounts, postings, commands, events, results
-├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), metrics, exceptions
-├── persistence/  EventJournal + EventCodec, LedgerState, health indicators
-└── web/          REST controllers, ApiExceptionHandler
+├── model/        what the business is about
+├── service/      what the business does
+├── persistence/  where the data lives
+├── web/          how the outside world talks to us
+├── config/       how it's all assembled
+└── client/       (future) how we call other systems
 ```
+
+| Package | Purpose | Why it is separate |
+|---|---|---|
+| `model` | The vocabulary: `Account`, `Posting`, `LedgerCommand`, `LedgerEvent`, `CommandResult`. Immutable values plus pure rules (`Postings`, `AccountType`). | It depends on **nothing** else in the project, so it's the easiest code to test and the safest to reuse. Business rules that need no I/O belong here. |
+| `service` | Behaviour: the Disruptor engine, the single-writer processor, metrics, domain exceptions. | This is where decisions are made. Keeping it free of HTTP means it could equally be driven by a message queue or a CLI. |
+| `persistence` | Storage: the Chronicle journal and its codec, Hazelcast state, and their health checks. | Isolates *how* data is stored. Replacing Hazelcast with another store would touch this package, not the business rules. |
+| `web` | REST controllers, request and response shapes, error translation. | HTTP is a delivery detail. Controllers stay thin: validate input, call a service, shape the response. |
+| `config` | Settings (`LedgerProperties`) and the beans for infrastructure (`ChronicleQueue`, `HazelcastInstance`, `Clock`, `Ticker`). | Assembly is kept apart from logic, so logic never constructs its own infrastructure and tests can replace any of it. |
+| `client` | Not present yet. Calls to external systems go here, and each must use the outbound proxy. | One place to audit every network call that leaves the system. |
+
+The actual dependencies between packages, taken from the imports:
+
+```mermaid
+flowchart TD
+    web --> service
+    web --> persistence
+    web --> model
+    service --> persistence
+    service --> model
+    service --> config
+    persistence --> model
+    persistence -. "metrics, Ticker" .-> service
+    config --> persistence
+    config --> service
+```
+
+**Honest note: there is a cycle.** `service` uses `persistence` (to journal and apply), and
+`persistence` uses `service` (for `LedgerMetrics` and `Ticker`), shown dotted above. It works,
+but cycles make packages harder to understand and change independently. The usual fix is to move
+the shared, low-level pieces (`Ticker`, `LatencyTimer`, `LedgerMetrics`) into their own package
+that both depend on, which turns the cycle into a tree. It's left as it is for now, and makes a
+good first exercise (below).
+
+`web` reading `persistence` directly is **deliberate**: it's the read side of CQRS. Queries
+don't need to pass through the single writer.
+
+### Why small methods help the JIT
+
+Java code starts out **interpreted**. The JVM profiles which methods are hot, then compiles them
+to machine code, first quickly (C1), then with heavy optimisation (C2). The single most important
+C2 optimisation is **inlining**: copying a called method's body into the caller, so the call
+disappears. Inlining matters less for the saved call itself than for what it **unlocks**:
+
+- **Escape analysis and scalar replacement:** if an object never leaves the inlined code, the
+  JVM can keep its fields in registers and never allocate it. This is how
+  `metrics.stateRead().time(() -> map.get(key))` *can* cost zero allocations, but only if `time`
+  and the lambda are inlined into the caller.
+- **Constant folding and dead-code elimination:** values known at the call site flow into the
+  inlined body, and branches that can't happen are removed.
+- **Devirtualisation:** an interface call with one or two observed implementations becomes a
+  direct call, and then can be inlined further.
+
+Inlining is decided by **bytecode size**. These are the defaults on this project's JDK 25
+(checked with `java -XX:+PrintFlagsFinal`):
+
+| HotSpot setting | JDK 25 default | Meaning |
+|---|---|---|
+| `MaxInlineSize` | 35 bytes | Methods up to this size are inlined even when not hot |
+| `FreqInlineSize` | 325 bytes | Hot methods up to this size are inlined |
+| `InlineSmallCode` | 2500 bytes | An already-compiled method is inlined only if its machine code is smaller than this |
+| `MaxInlineLevel` | 15 | Maximum depth of nested inlining |
+| `DontCompileHugeMethods` | true | Methods over 8000 bytes of bytecode are **never** compiled; they stay interpreted |
+
+What this means in this codebase (approximate sizes, from `javap -c`):
+
+| Method | Bytecode | Consequence |
+|---|---|---|
+| `Ticker.elapsedSince` | ~9 B | Always inlinable |
+| `Direction.signed` | ~14 B | Always inlinable |
+| `Account.signedBalance` | ~24 B | Always inlinable |
+| `Postings.seenAccountBefore` | ~37 B | Inlined once hot |
+| `LatencyTimer.time` | ~44 B | Inlined once hot. Until then, the lambda can't be scalar-replaced, which fits the benchmark result where one fork allocated and the other didn't |
+| `LedgerProcessor.onEvent` | ~154 B | Inlined into the Disruptor loop once hot |
+| `LedgerProcessor.validate` | ~427 B | **Over 325: never inlined.** It's compiled on its own, and its callers pay a real call |
+
+So small methods are good for the JIT because they **fit under the inlining limits**, and
+inlining is what enables the other optimisations. They're also good for people: a 10-line method
+with a good name explains itself.
+
+Caveats, so this isn't taken too far:
+- Many tiny methods don't help if the call is **megamorphic** (more than two receiver types seen
+  at one call site); those calls are usually not inlined at all.
+- Deep chains of tiny methods can hit `MaxInlineLevel`.
+- Never guess: measure with JMH (`./gradlew jmh`), and see the JIT's decisions with
+  `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining`.
+
+### High cohesion, low coupling
+
+These two words are often mixed up. The goal is **high** cohesion and **low** coupling:
+
+- **Cohesion** is how closely the things *inside* one module belong together. **High is good.**
+  `EventCodec` does exactly one thing (turn events into bytes and back). A class that encoded
+  events, sent emails and computed interest would have **low** cohesion: every change to one
+  concern risks breaking the others.
+- **Coupling** is how much one module depends on *another*. **Low is good.** The fewer and
+  narrower the connections, the more you can change, test and replace a module on its own.
+
+How this project keeps coupling low:
+- **Narrow interfaces:** services depend on `Ticker` (one method), not on the system clock.
+- **Constructor injection:** a class lists its dependencies in one place, and tests replace them
+  with fakes or mocks (`LedgerUnavailableTest` mocks the whole engine).
+- **Events as the contract:** the processor and the state store communicate through immutable
+  `LedgerEvent`s, not through each other's internals.
+- **Edges translate:** HTTP lives only in `web`; Chronicle bytes only in `persistence`.
+
+Where coupling is higher than ideal: the `service` ↔ `persistence` cycle above, and
+`LedgerProcessor.validate`, which does several jobs in one method (field checks, the balancing
+rule, overdraft checks). That's lower cohesion than its neighbours.
+
+### Exercises
+
+1. **Break the package cycle:** move `Ticker`, `LatencyTimer` and `LedgerMetrics` into a new
+   `metrics` package and redraw the dependency diagram. No behaviour should change, and all tests
+   should still pass.
+2. **Split `validate`:** extract `checkFields`, `checkBalanced` and `checkFunds`. Confirm with
+   `javap -c` that each is under 325 bytes, and with `./gradlew jmh` (add a benchmark) whether it
+   changes anything measurable.
+3. **Add a snapshot:** store balances every N events, so recovery replays only the tail of the
+   journal. Which decisions above does that touch?
 
 ## Deployment notes
 
