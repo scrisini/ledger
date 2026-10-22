@@ -1,7 +1,29 @@
 <configuration>
-    <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <!-- Print logback's own status only for errors: its startup notes would break one-JSON-object-per-line -->
+    <statusListener class="ch.qos.logback.core.status.OnErrorConsoleStatusListener"/>
+
+    <!--
+        Log format: LEDGER_LOG_FORMAT=json in production, text (the default) for people.
+
+        json: one Elastic Common Schema (ECS) object per line, for ELK, Splunk, New Relic and other
+        log processors. Catalogued events carry event.code (LEDGER-nnnn, see docs/runbook.md) and
+        event.reference (the SOP link); request-scoped lines carry http.request.id; details are
+        ledger.* fields; exceptions are error.type, error.message and error.stack_trace.
+
+        text: the same fields, readable: request id after the logger name, details as key="value".
+    -->
+    <appender name="text" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} %X{http.request.id} - %msg %kvp%n</pattern>
+        </encoder>
+    </appender>
+
+    <appender name="json" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="com.offchain.ledger.logging.EcsKeyValueEncoder">
+            <serviceName>offchain-ledger</serviceName>
+            <serviceEnvironment>${LEDGER_ENVIRONMENT:-local}</serviceEnvironment>
+            <serviceNodeName>${HOSTNAME:-}</serviceNodeName>
+            <eventDataset>offchain-ledger.log</eventDataset>
         </encoder>
     </appender>
 
@@ -9,6 +31,6 @@
     <logger name="net.openhft" level="WARN"/>
 
     <root level="INFO">
-        <appender-ref ref="STDOUT"/>
+        <appender-ref ref="${LEDGER_LOG_FORMAT:-text}"/>
     </root>
 </configuration>

@@ -73,7 +73,10 @@ dependencies {
     // Single-writer event processing
     implementation("com.lmax:disruptor:$disruptorVersion")
 
-    runtimeOnly("ch.qos.logback:logback-classic")
+    // Structured logs in Elastic Common Schema (ECS) JSON; not in the Micronaut BOM
+    implementation("co.elastic.logging:logback-ecs-encoder:1.8.0")
+    implementation("ch.qos.logback:logback-classic")
+    implementation("io.micronaut:micronaut-context-propagation")
     runtimeOnly("org.yaml:snakeyaml")
 
     testImplementation("io.micronaut:micronaut-http-client")
