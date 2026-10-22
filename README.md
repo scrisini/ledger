@@ -80,6 +80,7 @@ scripts/dev.sh status    # in another terminal
 ./gradlew run
 ./gradlew test
 ./gradlew shadowJar && java -jar build/libs/offchain-ledger-0.0.1-SNAPSHOT-all.jar
+./gradlew jmh            # microbenchmarks (several minutes); results in build/results/jmh/results.txt
 ```
 
 The JVM `--add-opens`/`--add-exports` and `--enable-native-access` flags that Chronicle and

@@ -33,6 +33,7 @@ Double-entry, multi-currency ledger with an event-sourced journal.
 ```bash
 ./gradlew test                 # all tests (offline); must pass before committing
 ./gradlew compileJava          # fast compile check
+./gradlew jmh                  # microbenchmarks in src/jmh (minutes; not part of test)
 scripts/dev.sh check           # verify local prerequisites
 scripts/dev.sh run [args...]   # the app on :8080; args are Micronaut --key=value properties
 scripts/dev.sh status          # app and dependency health
@@ -120,7 +121,8 @@ com.offchain.ledger
   `Math.addExact`/`negateExact`, so overflow rejects the entry instead of wrapping.
 - Balances are held in primitive `long[]` arrays; the processing path never boxes. `BigDecimal` is
   only allowed at system boundaries.
-- Don't claim something is faster without measuring it.
+- Don't claim something is faster without measuring it. Measure with a JMH benchmark in
+  `src/jmh` (`./gradlew jmh`; the gc profiler reports bytes allocated per operation).
 
 **Time, concurrency and resilience**
 - Inject `java.time.Clock` for wall-clock time and `Ticker` for durations; never call

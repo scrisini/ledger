@@ -1,6 +1,7 @@
 plugins {
     id("io.micronaut.application") version "5.0.2"
     id("com.gradleup.shadow") version "9.6.1"
+    id("me.champeau.jmh") version "0.7.3"
 }
 
 version = "0.0.1-SNAPSHOT"
@@ -119,4 +120,12 @@ tasks.withType<Jar> {
             "Enable-Native-Access" to "ALL-UNNAMED",
         )
     }
+}
+
+// Microbenchmarks in src/jmh: ./gradlew jmh (results in build/results/jmh/results.txt).
+// The gc profiler reports bytes allocated per operation alongside the timings.
+jmh {
+    jmhVersion = "1.37"
+    jvmArgsAppend = chronicleJvmArgs
+    profilers = listOf("gc")
 }
