@@ -1,6 +1,7 @@
 package com.offchain.ledger.service;
 
 import com.lmax.disruptor.EventHandler;
+import com.offchain.ledger.metrics.LedgerMetrics;
 import com.offchain.ledger.model.Account;
 import com.offchain.ledger.model.CommandResult;
 import com.offchain.ledger.model.LedgerCommand;

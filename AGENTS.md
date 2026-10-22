@@ -50,12 +50,18 @@ is the ledger's source of truth; never delete it to "fix" state. Rebuild state f
 ```
 com.offchain.ledger
 ├── config/       LedgerProperties (@ConfigurationProperties record), infrastructure beans, Clock
+├── metrics/      Ticker, LatencyTimer, LedgerMetrics: timing and meters, used by every layer
 ├── model/        immutable records: accounts, postings, commands, events, results
-├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), metrics, domain exceptions
+├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), domain exceptions
 ├── persistence/  EventJournal + EventCodec (Chronicle), LedgerState (Hazelcast), health indicators
 ├── client/       all calls to external systems (none yet; each must honour the outbound proxy)
 └── web/          REST controllers, ApiExceptionHandler (RFC 9457 problem details)
 ```
+
+Dependencies point one way: `web → service → persistence → model, metrics`, with `config`
+assembling the beans. `model` and `metrics` depend on nothing else in the project, and nothing
+depends on `web`. `ArchitectureTest` (ArchUnit) fails the build on a package cycle or a dependency
+in the wrong direction; fix the design rather than the rule.
 
 ## Service standards
 
@@ -230,9 +236,25 @@ Refs: #123
   `chore: back-merge main into develop`). Otherwise the next release PR replays old work and
   conflicts.
 - **Hotfix:** branch from `main`, squash into `main`, then back-merge into `develop`.
-- `scripts/github-branch-rules.sh --apply --create-develop` enforces this on GitHub with rulesets.
+- **None of this is enforced by GitHub** (see "Branch rules are not enforced" below): you are the
+  enforcement. Before any push or merge, check the target branch and the merge method yourself.
 
 ## Project notes
+
+- **Branch rules are not enforced.** The repository is private on a free GitHub plan, and GitHub
+  only offers rulesets (and classic branch protection) on private repositories with Pro or Team,
+  so `scripts/github-branch-rules.sh --apply` fails with HTTP 403 when it creates the rulesets.
+  The owner chose to keep the repository private (2026-10-22). What is in place:
+  - Repository merge settings: squash and merge commits allowed, rebase merging off, squash
+    commits titled with the PR title and carrying the commit messages in the body.
+  - `develop` exists, created from `main`.
+  - The `commitlint` workflow runs on every pull request, but **nothing requires it to pass**.
+
+  So GitHub won't stop a direct push to `main` or `develop`, a squash into `develop`, or a merge
+  commit into `main`. Follow "Branching and merging" by hand, and don't merge a pull request
+  until its `commitlint` check has passed. If the account moves to GitHub Pro (or the repository
+  becomes public), run `scripts/github-branch-rules.sh --apply --create-develop` again; it updates
+  the settings, creates the rulesets and skips `develop`, which already exists.
 
 - **Event format is a contract.** `EventCodec` writes a versioned binary format to the journal.
   Never change an existing layout; add a new version byte and keep reading the old one. Changing

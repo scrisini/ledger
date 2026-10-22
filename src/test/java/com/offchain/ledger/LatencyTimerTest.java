@@ -1,7 +1,7 @@
 package com.offchain.ledger;
 
-import com.offchain.ledger.service.LedgerMetrics;
-import com.offchain.ledger.service.Ticker;
+import com.offchain.ledger.metrics.LedgerMetrics;
+import com.offchain.ledger.metrics.Ticker;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;

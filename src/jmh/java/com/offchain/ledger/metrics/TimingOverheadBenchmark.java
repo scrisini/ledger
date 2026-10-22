@@ -1,9 +1,5 @@
-package com.offchain.ledger.service;
+package com.offchain.ledger.metrics;
 
-import com.hazelcast.config.Config;
-import com.hazelcast.core.Hazelcast;
-import com.hazelcast.core.HazelcastInstance;
-import com.hazelcast.map.IMap;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.prometheusmetrics.PrometheusConfig;
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
@@ -16,14 +12,24 @@ import org.openjdk.jmh.annotations.OutputTimeUnit;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
-import org.openjdk.jmh.annotations.TearDown;
 import org.openjdk.jmh.annotations.Warmup;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The same three variants as {@link TimingOverheadBenchmark}, around the call the ledger actually
- * times on its hot path: a read from an embedded, standalone Hazelcast member's {@code IMap}.
+ * Cost of timing a call, isolated by timing something nearly free (a HashMap lookup):
+ *
+ * <ul>
+ *   <li>{@code untimed}: the lookup alone, the floor</li>
+ *   <li>{@code manualTryFinally}: the previous style, start/ok/try-finally written at the call site</li>
+ *   <li>{@code latencyTimer}: the current style, {@code timer.time(() -> map.get(key))}</li>
+ * </ul>
+ *
+ * Both timed variants record into identically configured Prometheus timers (percentiles plus
+ * histogram, as in production), so the difference between them is the call style alone. The
+ * lambda captures method parameters, as {@code LedgerState.read(map, key)} does.
  */
 @State(Scope.Benchmark)
 @BenchmarkMode(Mode.AverageTime)
@@ -31,11 +37,10 @@ import java.util.concurrent.TimeUnit;
 @Warmup(iterations = 3, time = 1)
 @Measurement(iterations = 5, time = 1)
 @Fork(2)
-public class HazelcastReadBenchmark {
+public class TimingOverheadBenchmark {
 
+    private final Map<String, Long> map = new HashMap<>();
     private final Ticker ticker = Ticker.SYSTEM;
-    private HazelcastInstance hazelcast;
-    private IMap<String, Long> map;
     private String key;
     private LatencyTimer latencyTimer;
     private Timer success;
@@ -43,18 +48,8 @@ public class HazelcastReadBenchmark {
 
     @Setup
     public void setUp() {
-        Config config = new Config();
-        config.setClusterName("bench-" + ProcessHandle.current().pid());
-        config.setProperty("hazelcast.logging.type", "none");
-        config.setProperty("hazelcast.phone.home.enabled", "false");
-        config.getNetworkConfig().setPort(5901).setPortAutoIncrement(true);
-        config.getNetworkConfig().getJoin().getMulticastConfig().setEnabled(false);
-        config.getNetworkConfig().getJoin().getAutoDetectionConfig().setEnabled(false);
-        hazelcast = Hazelcast.newHazelcastInstance(config);
-
-        map = hazelcast.getMap("bench");
         for (long i = 0; i < 1_024; i++) {
-            map.set("account-" + i, 1_000_000L + i);
+            map.put("account-" + i, 1_000_000L + i);
         }
         key = "account-512";
 
@@ -62,11 +57,6 @@ public class HazelcastReadBenchmark {
         latencyTimer = new LatencyTimer(registry, ticker, "bench.lambda", "lambda style");
         success = LedgerMetrics.latencyTimer("bench.manual", "manual style").tag("outcome", "success").register(registry);
         error = LedgerMetrics.latencyTimer("bench.manual", "manual style").tag("outcome", "error").register(registry);
-    }
-
-    @TearDown
-    public void tearDown() {
-        hazelcast.shutdown();
     }
 
     @Benchmark
@@ -84,7 +74,7 @@ public class HazelcastReadBenchmark {
         return lambdaRead(map, key);
     }
 
-    private Long manualRead(IMap<String, Long> source, String id) {
+    private Long manualRead(Map<String, Long> source, String id) {
         long start = ticker.nanoTime();
         boolean ok = false;
         try {
@@ -96,7 +86,7 @@ public class HazelcastReadBenchmark {
         }
     }
 
-    private Long lambdaRead(IMap<String, Long> source, String id) {
+    private Long lambdaRead(Map<String, Long> source, String id) {
         return latencyTimer.time(() -> source.get(id));
     }
 }

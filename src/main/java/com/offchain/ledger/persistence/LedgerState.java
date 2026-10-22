@@ -6,7 +6,7 @@ import com.offchain.ledger.model.Account;
 import com.offchain.ledger.model.LedgerEvent;
 import com.offchain.ledger.model.Posting;
 import com.offchain.ledger.model.Postings;
-import com.offchain.ledger.service.LedgerMetrics;
+import com.offchain.ledger.metrics.LedgerMetrics;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
