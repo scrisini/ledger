@@ -1,7 +1,7 @@
 package com.offchain.ledger.service;
 
 import com.lmax.disruptor.EventHandler;
-import com.offchain.ledger.service.LedgerMetrics;
+import com.offchain.ledger.metrics.LedgerMetrics;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 

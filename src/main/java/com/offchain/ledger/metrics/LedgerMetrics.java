@@ -1,4 +1,4 @@
-package com.offchain.ledger.service;
+package com.offchain.ledger.metrics;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;

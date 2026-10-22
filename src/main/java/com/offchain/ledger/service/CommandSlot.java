@@ -10,7 +10,7 @@ public final class CommandSlot {
 
     LedgerCommand command;
     CompletableFuture<CommandResult> reply;
-    /** {@link Ticker} reading when the command was published, for end-to-end latency. */
+    /** {@link com.offchain.ledger.metrics.Ticker} reading when the command was published, for end-to-end latency. */
     long publishedAtNanos;
     CommandResult result;
     Throwable error;

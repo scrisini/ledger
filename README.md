@@ -226,12 +226,16 @@ timestamp in ms (long), then:
 
 ```
 com.offchain.ledger
-├── config/       LedgerProperties, infrastructure beans (Chronicle, Hazelcast), Clock
+├── config/       LedgerProperties, infrastructure beans (Chronicle, Hazelcast), Clock, Ticker
+├── metrics/      Ticker, LatencyTimer, LedgerMetrics
 ├── model/        accounts, postings, commands, events, results
-├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), metrics, exceptions
+├── service/      LedgerEngine (Disruptor), LedgerProcessor (single writer), exceptions
 ├── persistence/  EventJournal + EventCodec, LedgerState, health indicators
 └── web/          REST controllers, ApiExceptionHandler
 ```
+
+Dependencies point one way (`web → service → persistence → model, metrics`); `ArchitectureTest`
+fails the build on a package cycle.
 
 ## Deployment notes
 
