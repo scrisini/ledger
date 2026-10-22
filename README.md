@@ -377,6 +377,7 @@ the event log) read directly. The two sides never block each other.
 | Factory | `LedgerConfiguration`, `ClockConfig` (`@Bean` methods) |
 | Value object | `Posting`, `Account`, every `record` |
 | Exception translation | `ApiExceptionHandler` |
+| Architecture test (fitness function) | `ArchitectureTest` |
 
 ### Packages: purpose and why
 
@@ -386,6 +387,7 @@ com.offchain.ledger
 ├── service/      what the business does
 ├── persistence/  where the data lives
 ├── web/          how the outside world talks to us
+├── metrics/      how we measure it
 ├── config/       how it's all assembled
 └── client/       (future) how we call other systems
 ```
@@ -393,9 +395,10 @@ com.offchain.ledger
 | Package | Purpose | Why it is separate |
 |---|---|---|
 | `model` | The vocabulary: `Account`, `Posting`, `LedgerCommand`, `LedgerEvent`, `CommandResult`. Immutable values plus pure rules (`Postings`, `AccountType`). | It depends on **nothing** else in the project, so it's the easiest code to test and the safest to reuse. Business rules that need no I/O belong here. |
-| `service` | Behaviour: the Disruptor engine, the single-writer processor, metrics, domain exceptions. | This is where decisions are made. Keeping it free of HTTP means it could equally be driven by a message queue or a CLI. |
+| `service` | Behaviour: the Disruptor engine, the single-writer processor, domain exceptions. | This is where decisions are made. Keeping it free of HTTP means it could equally be driven by a message queue or a CLI. |
 | `persistence` | Storage: the Chronicle journal and its codec, Hazelcast state, and their health checks. | Isolates *how* data is stored. Replacing Hazelcast with another store would touch this package, not the business rules. |
 | `web` | REST controllers, request and response shapes, error translation. | HTTP is a delivery detail. Controllers stay thin: validate input, call a service, shape the response. |
+| `metrics` | Measurement: `Ticker` (durations), `LatencyTimer` (one-line timed calls), `LedgerMetrics` (every meter). | Every layer measures itself, so this sits at the bottom with `model` and depends on nothing else in the project. It lived in `service` at first, and that created two package cycles (see below). |
 | `config` | Settings (`LedgerProperties`) and the beans for infrastructure (`ChronicleQueue`, `HazelcastInstance`, `Clock`, `Ticker`). | Assembly is kept apart from logic, so logic never constructs its own infrastructure and tests can replace any of it. |
 | `client` | Not present yet. Calls to external systems go here, and each must use the outbound proxy. | One place to audit every network call that leaves the system. |
 
@@ -406,21 +409,35 @@ flowchart TD
     web --> service
     web --> persistence
     web --> model
+    service --> config
     service --> persistence
     service --> model
-    service --> config
-    persistence --> model
-    persistence -. "metrics, Ticker" .-> service
+    service --> metrics
     config --> persistence
-    config --> service
+    config --> metrics
+    persistence --> model
+    persistence --> metrics
 ```
 
-**Honest note: there is a cycle.** `service` uses `persistence` (to journal and apply), and
-`persistence` uses `service` (for `LedgerMetrics` and `Ticker`), shown dotted above. It works,
-but cycles make packages harder to understand and change independently. The usual fix is to move
-the shared, low-level pieces (`Ticker`, `LatencyTimer`, `LedgerMetrics`) into their own package
-that both depend on, which turns the cycle into a tree. It's left as it is for now, and makes a
-good first exercise (below).
+Every arrow points down: `model` and `metrics` depend on nothing else in the project, and
+nothing depends on `web`.
+
+**A lesson from this codebase: how two cycles were removed.** At first, `Ticker`, `LatencyTimer`
+and `LedgerMetrics` lived in `service`. That created two cycles:
+
+- `service ↔ persistence`: `service` uses `persistence` to journal and apply events, and
+  `persistence` used `service` for `LedgerMetrics`.
+- `service ↔ config`: `service` uses `config` for `LedgerProperties`, and `config` used `service`
+  for `Ticker`.
+
+The cause was one misplaced responsibility: low-level measurement code lived in a high-level
+package. The fix was to move it into its own `metrics` package that both sides depend on, turning
+the cycles into a tree. No behaviour changed; only package names and imports did.
+
+To keep it that way, `ArchitectureTest` (ArchUnit) checks the structure on every build. It fails
+on a package cycle, on `model` or `metrics` depending on another project package, on HTTP types
+outside `web`, and on anything depending on `web`. A test that guards a design property like this
+is sometimes called a *fitness function*. When it fails, fix the design, not the rule.
 
 `web` reading `persistence` directly is **deliberate**: it's the read side of CQRS. Queries
 don't need to pass through the single writer.
@@ -494,15 +511,18 @@ How this project keeps coupling low:
   `LedgerEvent`s, not through each other's internals.
 - **Edges translate:** HTTP lives only in `web`; Chronicle bytes only in `persistence`.
 
-Where coupling is higher than ideal: the `service` ↔ `persistence` cycle above, and
-`LedgerProcessor.validate`, which does several jobs in one method (field checks, the balancing
-rule, overdraft checks). That's lower cohesion than its neighbours.
+Where it was, and is, higher than ideal:
+- **Was:** the package cycles described above, fixed by moving measurement into `metrics` and
+  guarded by `ArchitectureTest`.
+- **Is:** `LedgerProcessor.validate` does several jobs in one method (field checks, the balancing
+  rule, overdraft checks). That's lower cohesion than its neighbours.
 
 ### Exercises
 
-1. **Break the package cycle:** move `Ticker`, `LatencyTimer` and `LedgerMetrics` into a new
-   `metrics` package and redraw the dependency diagram. No behaviour should change, and all tests
-   should still pass.
+1. **Add a layer rule:** add a `persistence → service` reference on purpose and run
+   `./gradlew test`. The cycle rule fails, but its message only says "cycle detected". Add an
+   explicit rule to `ArchitectureTest` (`persistence` must not depend on `service`), and compare
+   the two failure messages. Which would help a teammate more? Then remove the reference.
 2. **Split `validate`:** extract `checkFields`, `checkBalanced` and `checkFunds`. Confirm with
    `javap -c` that each is under 325 bytes, and with `./gradlew jmh` (add a benchmark) whether it
    changes anything measurable.
