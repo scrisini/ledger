@@ -6,3 +6,7 @@ data/
 *.cq4t
 .idea/workspace.xml
 .idea/shelf/
+!gradle/wrapper/gradle-wrapper.jar
+node_modules/
+*.log
+.DS_Store

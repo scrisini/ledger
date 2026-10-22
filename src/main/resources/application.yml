@@ -2,9 +2,14 @@ micronaut:
   application:
     name: offchain-ledger
   server:
-    port: 8080
+    port: ${SERVER_PORT:8080}
   metrics:
     enabled: true
+    binders:
+      web:
+        server:
+          # http.server.requests latency percentiles
+          percentiles: 0.5,0.95,0.99
     export:
       prometheus:
         enabled: true
@@ -21,18 +26,33 @@ endpoints:
   health:
     enabled: true
     sensitive: false
+    # show each dependency (hazelcast, journal) in /health
+    details-visible: ANONYMOUS
 
+# Every setting is bound to com.offchain.ledger.config.LedgerProperties and validated at startup.
 ledger:
+  # Marker for this process; agents start their own copy with --ledger.instance=agent
+  instance: ${LEDGER_INSTANCE:default}
+  # How long a request waits for its command to be journaled and applied before a 503
+  command-timeout: ${LEDGER_COMMAND_TIMEOUT:5s}
   journal:
     # Chronicle Queue directory (memory-mapped files, one per day)
     path: ${LEDGER_JOURNAL_PATH:data/journal}
   disruptor:
-    ring-size: 65536
-    # busy-spin | yielding | sleeping | blocking. Use busy-spin/yielding on dedicated cores for lowest latency.
-    wait-strategy: ${LEDGER_WAIT_STRATEGY:sleeping}
+    # Ring buffer slots; must be a power of two
+    ring-size: ${LEDGER_RING_SIZE:65536}
+    # BUSY_SPIN | YIELDING | SLEEPING | BLOCKING. BUSY_SPIN/YIELDING give the lowest latency but need a dedicated core.
+    wait-strategy: ${LEDGER_WAIT_STRATEGY:SLEEPING}
   hazelcast:
-    cluster-name: offchain-ledger
-    port: 5701
-    # Comma-separated host[:port] list to form a cluster; empty runs a standalone member.
+    cluster-name: ${LEDGER_HAZELCAST_CLUSTER_NAME:offchain-ledger}
+    port: ${LEDGER_HAZELCAST_PORT:5701}
+    # Comma-separated host[:port] list to form a cluster; empty runs a standalone member
     members: ${LEDGER_HAZELCAST_MEMBERS:}
-    backup-count: 1
+    backup-count: ${LEDGER_HAZELCAST_BACKUP_COUNT:1}
+    # Upper bound on every map operation
+    operation-timeout: ${LEDGER_HAZELCAST_OPERATION_TIMEOUT:10s}
+  outbound-proxy:
+    # For connections to external hosts. The ledger currently makes none; see README "Outbound proxy".
+    type: ${LEDGER_PROXY_TYPE:HTTP}
+    host: ${LEDGER_PROXY_HOST:}
+    port: ${LEDGER_PROXY_PORT:8888}
