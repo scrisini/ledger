@@ -41,6 +41,33 @@ class AccountTest {
     }
 
     @Test
+    void opensNewCurrenciesInSortedPositionAndLeavesTheOriginalUnchanged() {
+        Account start = Account.open("t", AccountType.ASSET, true, 1)
+                .apply(List.of(new Posting("t", USD, Direction.DEBIT, 10)), 2);
+
+        // BTC sorts before USD, EUR between them: each opens a zero balance in its sorted slot
+        Account after = start.apply(List.of(
+                new Posting("t", BTC, Direction.DEBIT, 3),
+                new Posting("t", EUR, Direction.CREDIT, 4),
+                new Posting("t", USD, Direction.DEBIT, 5)), 3);
+
+        assertThat(after.naturalBalances())
+                .containsExactly(Map.entry(BTC, 3L), Map.entry(EUR, -4L), Map.entry(USD, 15L));
+        assertThat(start.naturalBalances()).containsExactly(Map.entry(USD, 10L));
+        assertThat(start.lastAppliedSeq()).isEqualTo(2);
+    }
+
+    @Test
+    void legsForOtherAccountsLeaveTheAccountUnchangedApartFromItsSequence() {
+        Account start = Account.open("t", AccountType.ASSET, true, 1);
+
+        Account after = start.apply(List.of(new Posting("someone-else", USD, Direction.DEBIT, 10)), 2);
+
+        assertThat(after.currencyCount()).isZero();
+        assertThat(after.lastAppliedSeq()).isEqualTo(2);
+    }
+
+    @Test
     void anAccountWithoutOverdraftCannotGoBelowZeroOnItsNormalSide() {
         Account wallet = Account.open("w", AccountType.LIABILITY, false, 1)
                 .apply(List.of(new Posting("w", USD, Direction.CREDIT, 100)), 2);

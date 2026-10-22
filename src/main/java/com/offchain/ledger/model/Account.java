@@ -98,28 +98,20 @@ public final class Account implements Serializable {
     }
 
     /**
-     * Returns a new account with this account's legs of {@code postings} applied.
+     * Returns a new account with the entry's legs for this account added to its balances, and
+     * {@code seq} as the last event applied. Legs for other accounts are ignored. A currency the
+     * account has never held starts from a zero balance.
      *
      * @throws ArithmeticException if a balance would overflow
      */
-    public Account apply(List<Posting> postings, long seq) {
-        String[] nextCurrencies = currencies;
-        long[] nextBalances = balances.clone();
-        for (int p = 0, n = postings.size(); p < n; p++) {
-            Posting posting = postings.get(p);
-            if (!posting.accountId().equals(accountId)) {
-                continue;
+    public Account apply(List<Posting> legs, long seq) {
+        WorkingBalances working = new WorkingBalances(currencies, balances);
+        for (Posting leg : legs) {
+            if (leg.postsTo(accountId)) {
+                working.post(leg.currency(), leg.signedAmount());
             }
-            String code = posting.currency().code();
-            int i = Arrays.binarySearch(nextCurrencies, code);
-            if (i < 0) {
-                i = -i - 1;
-                nextCurrencies = insert(nextCurrencies, i, code);
-                nextBalances = insert(nextBalances, i);
-            }
-            nextBalances[i] = Math.addExact(nextBalances[i], posting.signedAmount());
         }
-        return new Account(accountId, type, allowNegative, nextCurrencies, nextBalances, seq);
+        return new Account(accountId, type, allowNegative, working.currencies(), working.balances(), seq);
     }
 
     /** Natural-side balances for presentation; not used on the processing path. */
@@ -129,6 +121,53 @@ public final class Account implements Serializable {
             natural.put(Currency.of(currencies[i]), type.toNatural(balances[i]));
         }
         return natural;
+    }
+
+    /**
+     * A working copy of an account's balances, kept sorted by currency code, that postings are added
+     * to before a new immutable {@link Account} is made from it. The account's own arrays are never
+     * changed.
+     */
+    private static final class WorkingBalances {
+
+        private String[] currencies;
+        private long[] balances;
+
+        WorkingBalances(String[] currencies, long[] balances) {
+            this.currencies = currencies;
+            this.balances = balances.clone();
+        }
+
+        /** Adds a signed amount (debits minus credits) to the balance in {@code currency}. */
+        void post(Currency currency, long signedAmount) {
+            int slot = balanceSlotFor(currency.code());
+            balances[slot] = Math.addExact(balances[slot], signedAmount);
+        }
+
+        /** Where the currency's balance is kept, opening a zero balance if the account has none yet. */
+        private int balanceSlotFor(String code) {
+            int slot = Arrays.binarySearch(currencies, code);
+            if (slot >= 0) {
+                return slot;
+            }
+            int insertionPoint = -slot - 1;
+            openZeroBalance(insertionPoint, code);
+            return insertionPoint;
+        }
+
+        /** Inserts a zero balance at {@code slot}, keeping the currencies sorted. */
+        private void openZeroBalance(int slot, String code) {
+            currencies = insert(currencies, slot, code);
+            balances = insert(balances, slot);
+        }
+
+        String[] currencies() {
+            return currencies;
+        }
+
+        long[] balances() {
+            return balances;
+        }
     }
 
     private static String[] insert(String[] source, int index, String value) {

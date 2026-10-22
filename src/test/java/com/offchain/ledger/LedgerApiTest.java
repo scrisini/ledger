@@ -53,6 +53,13 @@ class LedgerApiTest {
 
         List<Map> events = http.retrieve(HttpRequest.GET("/api/v1/events?fromSeq=1&limit=50"), Argument.listOf(Map.class));
         assertThat(events).extracting(e -> e.get("type")).contains("AccountOpened", "JournalPosted");
+
+        // a currency is still a plain code in JSON: its type isn't part of the wire format
+        Map<?, ?> deposit = events.stream().filter(e -> "api-tx-1".equals(e.get("reference"))).findFirst().orElseThrow();
+        List<Object> currencies = ((List<Map<?, ?>>) deposit.get("postings")).stream()
+                .map(posting -> (Object) posting.get("currency"))
+                .toList();
+        assertThat(currencies).containsOnly("USDC");
     }
 
     @Test

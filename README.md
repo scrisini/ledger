@@ -368,11 +368,16 @@ the event log) read directly. The two sides never block each other.
 - *Decision:* name things the way accountants do, and give each concept its own type:
   - `Currency` is a *value object*: it validates its code when created, so an invalid currency
     can't exist anywhere in the ledger. In JSON, the journal and Hazelcast it's still a plain
-    `"USD"`.
+    `"USD"`. Its `type()` is `FIAT` or `NON_FIAT`, taken from ISO 4217 data in the JDK: fiat money
+    has a minor unit in ISO (USD, EUR, JPY); crypto-assets, tokens and ISO units that aren't
+    money in circulation (BTC, USDC, gold `XAU`, `XDR`) are non-fiat.
   - `JournalEntry` answers the questions asked of an entry: `currencies()`, `accounts()`,
     `totalDebits(currency)`, `totalCredits(currency)` and `netChange(account, currency)`.
   - `Account.wouldBeOverdrawnBy(currency, netChange)` states the overdraft rule where the
     account's type and overdraft setting live.
+  - `Account.apply` reads as "for each leg posted to this account, post its amount to that
+    currency's balance". A private `WorkingBalances` copy knows how a balance is found, or
+    opened at zero in sorted position (`balanceSlotFor`, `openZeroBalance`).
   - `LedgerProcessor.validate` reads as the rules of double-entry bookkeeping, in order:
     `everyLegIsComplete`, `debitsEqualCreditsInEveryCurrency`, `noAccountIsOverdrawn`.
 - *Pattern:* *ubiquitous language* and *value objects*, from domain-driven design.
