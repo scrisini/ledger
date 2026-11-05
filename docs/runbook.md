@@ -88,12 +88,25 @@ the full log lines for that request id (including `error.stack_trace`). For stat
 
 - **Level:** WARN.
 - **Means:** at shutdown, commands were still queued after the drain time
-  (`ledger.drain_timeout_s`) and were abandoned. Their callers got an error or no response.
+  (`ledger.drain_timeout_ms`) and were abandoned. Their callers got an error or no response.
 - **Impact:** none on balances: an abandoned command was either fully journaled and applied, or
   not processed at all.
 - **Do:** tell callers to resubmit with the **same txId**. A posted one returns `DUPLICATE` and is
   not posted twice.
 - **Escalate if:** it happens on routine deployments; the drain time may be too short for the load.
+
+<a id="ledger-1007"></a>
+### LEDGER-1007: Ledger engine stopped
+
+- **Level:** INFO.
+- **Means:** during a shutdown, the ring buffer drained: every command that reached it was
+  journaled, applied and answered. `ledger.last_seq` is the last journaled event. The journal and
+  Hazelcast close next.
+- **Impact:** none. This is what a clean stop looks like.
+- **Do:** nothing. If the instance stopped without this line or LEDGER-1006, it did not shut down
+  cleanly (killed, or out of time): check the orchestrator's kill timeout against
+  [Graceful shutdown](../README.md#graceful-shutdown), then confirm the restart reached LEDGER-1004.
+- **Escalate if:** the restart doesn't reach LEDGER-1004.
 
 ## Commands (2xxx)
 

@@ -32,6 +32,8 @@ public enum LogEvent {
             "Ledger engine started and accepting commands"),
     SHUTDOWN_DRAIN_TIMEOUT("LEDGER-1006", Level.WARN,
             "Commands still in flight at shutdown were abandoned; callers can resubmit them with the same txId"),
+    ENGINE_STOPPED("LEDGER-1007", Level.INFO,
+            "Ledger engine drained and stopped; every queued command was processed"),
 
     COMMAND_REJECTED("LEDGER-2001", Level.INFO,
             "Command rejected by a ledger rule; journaled as CommandRejected and nothing was posted"),
