@@ -29,6 +29,8 @@ class ConfigurationBindingTest {
         assertThat(properties.disruptor().ringSize()).isEqualTo(1024);
         assertThat(properties.hazelcast().members()).isEmpty();
         assertThat(properties.hazelcast().operationTimeout()).isEqualTo(Duration.ofSeconds(10));
+        assertThat(properties.hazelcast().shutdownTimeout()).isEqualTo(Duration.ofSeconds(10));
+        assertThat(properties.disruptor().drainTimeout()).isEqualTo(Duration.ofSeconds(10));
         assertThat(properties.outboundProxy().enabled()).isFalse();
         assertThat(properties.outboundProxy().port()).isEqualTo(8888);
     }

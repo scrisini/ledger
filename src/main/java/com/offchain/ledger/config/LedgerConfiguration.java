@@ -38,6 +38,10 @@ public class LedgerConfiguration {
         config.setProperty("hazelcast.logging.type", "slf4j");
         config.setProperty("hazelcast.phone.home.enabled", "false");
         config.setProperty("hazelcast.operation.call.timeout.millis", String.valueOf(settings.operationTimeout().toMillis()));
+        // Hazelcast's own JVM hook would run alongside Micronaut's on SIGTERM and kill the member while
+        // the processor is still draining the ring buffer. Micronaut stops it instead, after the drain.
+        config.setProperty("hazelcast.shutdownhook.enabled", "false");
+        config.setProperty("hazelcast.graceful.shutdown.max.wait", String.valueOf(settings.shutdownTimeout().toSeconds()));
         config.getNetworkConfig().setPort(settings.port()).setPortAutoIncrement(true);
 
         // Members are internal peers on the same network, so they are never routed through the outbound proxy.
