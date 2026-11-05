@@ -153,7 +153,13 @@ in the wrong direction; fix the design rather than the rule.
 - Timeouts on all I/O: `ledger.command-timeout` bounds every request and
   `ledger.hazelcast.operation-timeout` every map operation. Virtual threads for blocking I/O.
 - State is recovered from the journal before traffic starts (`LedgerEngine` is an eager `@Context`
-  bean that replays in `@PostConstruct`), and the ring buffer is drained on shutdown.
+  bean that replays in `@PostConstruct`).
+- Shutdown belongs to Micronaut (README "Graceful shutdown"): graceful shutdown drains HTTP, then
+  beans are destroyed dependents first, so `LedgerEngine` drains the ring buffer before the journal
+  and Hazelcast close. Release a resource with `@PreDestroy` or `destroyMethod`, never a JVM
+  shutdown hook: hooks run concurrently. `GracefulShutdownCapable` beans all run at once too,
+  alongside the HTTP drain, so don't use it for anything HTTP requests still depend on. A new
+  dependency's own shutdown hook must be turned off, as Hazelcast's is.
 - All writes go through the single writer. Never mutate Hazelcast state from anywhere else.
 
 **Tests**

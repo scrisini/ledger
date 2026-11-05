@@ -167,15 +167,18 @@ app with a message naming the setting.
 | `ledger.journal.path` | `LEDGER_JOURNAL_PATH` | `data/journal` |
 | `ledger.disruptor.ring-size` | `LEDGER_RING_SIZE` | `65536` (power of two) |
 | `ledger.disruptor.wait-strategy` | `LEDGER_WAIT_STRATEGY` | `SLEEPING` (`BUSY_SPIN`/`YIELDING` give the lowest latency on dedicated cores; `BLOCKING`) |
+| `ledger.disruptor.drain-timeout` | `LEDGER_DRAIN_TIMEOUT` | `10s` (shutdown: wait for queued commands) |
 | `ledger.hazelcast.cluster-name` | `LEDGER_HAZELCAST_CLUSTER_NAME` | `offchain-ledger` |
 | `ledger.hazelcast.port` | `LEDGER_HAZELCAST_PORT` | `5701` |
 | `ledger.hazelcast.members` | `LEDGER_HAZELCAST_MEMBERS` | empty = standalone; else comma-separated `host[:port]` |
 | `ledger.hazelcast.backup-count` | `LEDGER_HAZELCAST_BACKUP_COUNT` | `1` (0–6) |
 | `ledger.hazelcast.operation-timeout` | `LEDGER_HAZELCAST_OPERATION_TIMEOUT` | `10s` |
+| `ledger.hazelcast.shutdown-timeout` | `LEDGER_HAZELCAST_SHUTDOWN_TIMEOUT` | `10s` (shutdown: wait to hand partitions to other members; at least `1s`) |
 | `ledger.outbound-proxy.type` | `LEDGER_PROXY_TYPE` | `HTTP` (or `SOCKS`) |
 | `ledger.outbound-proxy.host` | `LEDGER_PROXY_HOST` | blank (connect directly) |
 | `ledger.outbound-proxy.port` | `LEDGER_PROXY_PORT` | `8888` |
 | `micronaut.server.port` | `SERVER_PORT` | `8080` |
+| `micronaut.lifecycle.graceful-shutdown.grace-period` | `LEDGER_SHUTDOWN_GRACE_PERIOD` | `15s` (shutdown: wait for HTTP requests; keep it above `ledger.command-timeout`) |
 | log format | `LEDGER_LOG_FORMAT` | `text`; `json` for ECS JSON in production (see [Logging and support](#logging-and-support)) |
 | log environment label | `LEDGER_ENVIRONMENT` | `local`; written as `service.environment` in JSON logs |
 
@@ -602,6 +605,32 @@ Where it was higher than ideal, and how that was fixed:
   Enterprise replication) so the standby can take over from the same journal.
 * The journal is memory-mapped, and the OS flushes it to disk asynchronously. A process crash
   loses nothing; losing power can lose the last writes that hadn't been flushed yet.
+
+## Graceful shutdown
+
+On `SIGTERM` (or `SIGINT`, Ctrl-C) the service stops in order, using Micronaut's shutdown hook and
+graceful shutdown support, so no accepted work is lost and every resource is closed:
+
+| # | Step | Done by | Limit |
+|---|---|---|---|
+| 1 | Stop accepting connections; let in-flight HTTP requests finish | Micronaut (`micronaut.lifecycle.graceful-shutdown`) | `LEDGER_SHUTDOWN_GRACE_PERIOD`, 15 s |
+| 2 | Drain the ring buffer: commands still queued (say, from requests that timed out) are journaled and applied | `LedgerEngine`'s `@PreDestroy` | `LEDGER_DRAIN_TIMEOUT`, 10 s |
+| 3 | Stop the Hazelcast member, handing partitions to other members, and close the Chronicle journal | Micronaut, destroying beans in dependency order | `LEDGER_HAZELCAST_SHUTDOWN_TIMEOUT`, 10 s |
+
+* **Give the process longer than the limits add up to.** That's 35 s by default, so set the
+  orchestrator's kill timeout to at least 45 s. Kubernetes' default `terminationGracePeriodSeconds`
+  of 30 is too short for the worst case, and `SIGKILL` skips all of this. Most stops take far less
+  than the limits.
+* **Past a limit,** the service moves on to the next step. Requests still running after the grace
+  period are cut off. Commands still queued after the drain are abandoned (`LEDGER-1006`); callers
+  can resubmit them with the same `txId`. A clean stop logs `LEDGER-1007`.
+* **Even a hard kill loses nothing that was journaled,** because state is replayed from the journal
+  on startup. Graceful shutdown is about answering callers and closing cleanly.
+* **Hazelcast's own JVM shutdown hook is off** (`hazelcast.shutdownhook.enabled=false`). It would run
+  alongside Micronaut's hook and kill the member while commands are still draining. As a result a
+  `SIGTERM` *during startup*, before Micronaut's hook is registered, just exits the JVM.
+* **Send the signal to the Java process.** The container's entrypoint should `exec java …`, so that
+  a shell doesn't swallow it.
 
 ## Contributing
 

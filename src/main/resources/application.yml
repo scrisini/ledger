@@ -3,6 +3,12 @@ micronaut:
     name: offchain-ledger
   server:
     port: ${SERVER_PORT:8080}
+  lifecycle:
+    # On SIGTERM: stop accepting connections and let requests finish before anything closes
+    graceful-shutdown:
+      enabled: true
+      # Must exceed ledger.command-timeout, or requests waiting on the ledger are cut off
+      grace-period: ${LEDGER_SHUTDOWN_GRACE_PERIOD:15s}
   metrics:
     enabled: true
     binders:
@@ -43,6 +49,8 @@ ledger:
     ring-size: ${LEDGER_RING_SIZE:65536}
     # BUSY_SPIN | YIELDING | SLEEPING | BLOCKING. BUSY_SPIN/YIELDING give the lowest latency but need a dedicated core.
     wait-strategy: ${LEDGER_WAIT_STRATEGY:SLEEPING}
+    # On shutdown, how long to wait for queued commands before abandoning them
+    drain-timeout: ${LEDGER_DRAIN_TIMEOUT:10s}
   hazelcast:
     cluster-name: ${LEDGER_HAZELCAST_CLUSTER_NAME:offchain-ledger}
     port: ${LEDGER_HAZELCAST_PORT:5701}
@@ -51,6 +59,8 @@ ledger:
     backup-count: ${LEDGER_HAZELCAST_BACKUP_COUNT:1}
     # Upper bound on every map operation
     operation-timeout: ${LEDGER_HAZELCAST_OPERATION_TIMEOUT:10s}
+    # On shutdown, how long this member waits to hand its partitions to others (whole seconds, at least 1)
+    shutdown-timeout: ${LEDGER_HAZELCAST_SHUTDOWN_TIMEOUT:10s}
   outbound-proxy:
     # For connections to external hosts. The ledger currently makes none; see README "Outbound proxy".
     type: ${LEDGER_PROXY_TYPE:HTTP}

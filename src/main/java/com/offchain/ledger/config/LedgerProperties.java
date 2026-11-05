@@ -39,15 +39,18 @@ public record LedgerProperties(
     /**
      * @param ringSize     ring buffer slots; a power of two
      * @param waitStrategy how the processor thread waits for work
+     * @param drainTimeout how long shutdown waits for queued commands before abandoning them
      */
     @ConfigurationProperties("disruptor")
     public record Disruptor(
             @Bindable(defaultValue = "65536") int ringSize,
-            @Bindable(defaultValue = "SLEEPING") WaitStrategy waitStrategy) {
+            @Bindable(defaultValue = "SLEEPING") WaitStrategy waitStrategy,
+            @Bindable(defaultValue = "10s") Duration drainTimeout) {
         public Disruptor {
             require(ringSize > 0 && Integer.bitCount(ringSize) == 1,
                     "ledger.disruptor.ring-size must be a positive power of two, was " + ringSize);
             require(waitStrategy != null, "ledger.disruptor.wait-strategy is required");
+            requirePositive(drainTimeout, "ledger.disruptor.drain-timeout");
         }
     }
 
@@ -57,6 +60,8 @@ public record LedgerProperties(
     /**
      * @param members          host[:port] of other members to join; empty runs standalone
      * @param operationTimeout bound on every map operation, so a stalled member fails the call
+     * @param shutdownTimeout  how long a stopping member waits to hand its partitions to others;
+     *                         Hazelcast takes whole seconds, so at least one
      */
     @ConfigurationProperties("hazelcast")
     public record Hazelcast(
@@ -64,13 +69,16 @@ public record LedgerProperties(
             @Bindable(defaultValue = "5701") int port,
             List<String> members,
             @Bindable(defaultValue = "1") int backupCount,
-            @Bindable(defaultValue = "10s") Duration operationTimeout) {
+            @Bindable(defaultValue = "10s") Duration operationTimeout,
+            @Bindable(defaultValue = "10s") Duration shutdownTimeout) {
         public Hazelcast {
             require(clusterName != null && !clusterName.isBlank(), "ledger.hazelcast.cluster-name must not be blank");
             requirePort(port, "ledger.hazelcast.port");
             members = members == null ? List.of() : members.stream().map(String::trim).filter(m -> !m.isEmpty()).toList();
             require(backupCount >= 0 && backupCount <= 6, "ledger.hazelcast.backup-count must be 0..6, was " + backupCount);
             requirePositive(operationTimeout, "ledger.hazelcast.operation-timeout");
+            require(shutdownTimeout != null && shutdownTimeout.toSeconds() >= 1,
+                    "ledger.hazelcast.shutdown-timeout must be at least 1s");
         }
     }
 

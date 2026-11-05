@@ -131,15 +131,23 @@ public class LedgerEngine {
                 });
     }
 
+    /**
+     * Drains the ring buffer. Micronaut calls this after the HTTP server has finished its requests
+     * (nothing new can arrive) and before the journal and Hazelcast close (the beans this one
+     * depends on), so it deliberately isn't a {@code GracefulShutdownCapable}: those run all at
+     * once, alongside the server's drain, while requests may still be publishing commands.
+     */
     @PreDestroy
     void stop() {
         if (disruptor == null) {
             return;
         }
+        long drainMillis = settings.drainTimeout().toMillis();
         try {
-            disruptor.shutdown(10, TimeUnit.SECONDS);
+            disruptor.shutdown(drainMillis, TimeUnit.MILLISECONDS);
+            LogEvent.ENGINE_STOPPED.at(log).with("last_seq", processor.lastJournaledSeq()).log();
         } catch (TimeoutException e) {
-            LogEvent.SHUTDOWN_DRAIN_TIMEOUT.at(log).with("drain_timeout_s", 10).log();
+            LogEvent.SHUTDOWN_DRAIN_TIMEOUT.at(log).with("drain_timeout_ms", drainMillis).log();
             disruptor.halt();
         }
     }
